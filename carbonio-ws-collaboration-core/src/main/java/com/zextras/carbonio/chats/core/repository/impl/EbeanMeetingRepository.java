@@ -9,8 +9,13 @@ import com.google.inject.Singleton;
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import com.zextras.carbonio.chats.core.repository.MeetingRepository;
 import io.ebean.Database;
+import io.ebean.ExpressionList;
+import io.ebean.Transaction;
+import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 @Singleton
 public class EbeanMeetingRepository implements MeetingRepository {
@@ -60,5 +65,33 @@ public class EbeanMeetingRepository implements MeetingRepository {
   @Override
   public void delete(Meeting meeting) {
     db.delete(meeting);
+  }
+
+  @Override
+  public List<Meeting> getEmptyActive(Duration startedFor) {
+    return emptyActive(startedFor).findList();
+  }
+
+  // The row lock keeps concurrent instances from running the action on the same meeting.
+  @Override
+  public boolean runIfEmptyActive(String meetingId, Duration startedFor, Consumer<Meeting> action) {
+    try (Transaction transaction = db.beginTransaction()) {
+      Optional<Meeting> meeting =
+          emptyActive(startedFor).idEq(meetingId).forUpdateSkipLocked().findOneOrEmpty();
+      meeting.ifPresent(action);
+      transaction.commit();
+      return meeting.isPresent();
+    }
+  }
+
+  private ExpressionList<Meeting> emptyActive(Duration startedFor) {
+    return db.find(Meeting.class)
+        .where()
+        .eq("active", true)
+        .isEmpty("participants")
+        .or()
+        .isNull("startedAt")
+        .lt("startedAt", OffsetDateTime.now().minus(startedFor))
+        .endOr();
   }
 }

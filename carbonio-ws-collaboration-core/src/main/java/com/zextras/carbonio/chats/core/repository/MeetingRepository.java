@@ -5,8 +5,10 @@
 package com.zextras.carbonio.chats.core.repository;
 
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 public interface MeetingRepository {
 
@@ -21,4 +23,8 @@ public interface MeetingRepository {
   Meeting update(Meeting meeting);
 
   void delete(Meeting meeting);
+
+  List<Meeting> getEmptyActive(Duration startedFor);
+
+  boolean runIfEmptyActive(String meetingId, Duration startedFor, Consumer<Meeting> action);
 }
