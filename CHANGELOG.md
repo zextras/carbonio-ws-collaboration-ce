@@ -1,3 +1,5 @@
+## [1.15.7](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.6...v1.15.7) (2026-11-30)
+
 ## [1.15.6](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.5...v1.15.6) (2026-11-19)
 
 ### Bug Fixes

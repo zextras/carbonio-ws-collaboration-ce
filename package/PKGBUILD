@@ -1,5 +1,5 @@
 pkgname="carbonio-ws-collaboration-ce"
-pkgver="1.15.6"
+pkgver="1.15.7"
 pkgrel="1"
 pkgdesc="Workstream Collaboration for Carbonio CE"
 maintainer="Zextras <packages@zextras.com>"
@@ -14,6 +14,7 @@ depends=(
   "pending-setups"
   "service-discover"
   "service-discover-base"
+  "service-discover-template"
 )
 backup=(
   "etc/carbonio/ws-collaboration/logback.xml"
@@ -39,8 +40,8 @@ sha256sums=(
   'SKIP'
   '289e7c2c572949e93388812d912231914d85c604331172cfd8e3fe666bfd04b1'
   '007fcbd0b55a0d2caf6394cb1f22d88ba204d3a65fb4a6e236a0884e95a4f53a'
-  'df933738bfa782037a117c751272006d0818e43bd36470f6735eec285b1c47ca'
-  '647b3696dbe3d10456252eff3e265a8c27d140c11794057136a212fa5d225570'
+  '8c1b8147cde2350a37eebaf1afeb9a45c77193ef2c1e325a7bea99ac1c825658'
+  'e509ef59c184a6f0bbe8eac2ac7206324fdf244863b9bbca5f76cf4576bf6228'
   '12857b5797c233deb7188d79facbee18bbb3ed09f5d6f634ce823ee05b0495e4'
   '6c6b7ee8a6d5768fe528cea3e72e76c11e725e4b9156670294b21097d673b4f9'
   '1c1f84fee824eab9c52c3cba743c2d111ee8a01069a63ca8bee9691535ba5554'
@@ -128,6 +129,7 @@ postrm__apt() {
   rm -f /etc/carbonio/ws-collaboration/service-discover/token
   if [ "$1" = "purge" ]; then
     rm -f /etc/zextras/service-discover/carbonio-ws-collaboration.hcl
+    rm -f /etc/zextras/service-discover/carbonio-ws-collaboration.env
   fi
   if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || :
