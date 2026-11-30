@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 @ApiIntegrationTest
@@ -126,17 +127,16 @@ class MeetingRepositoryIT {
   @Test
   void runIfEmptyActive_rollsBackWhenTheActionFails() {
     UUID stale = meeting(true, "6 minutes");
+    String meetingId = stale.toString();
+    Consumer<Meeting> failingStop =
+        m -> {
+          meetingRepository.update(m.active(false));
+          throw new IllegalStateException("video server unreachable");
+        };
 
     assertThrows(
         IllegalStateException.class,
-        () ->
-            meetingRepository.runIfEmptyActive(
-                stale.toString(),
-                GRACE,
-                m -> {
-                  meetingRepository.update(m.active(false));
-                  throw new IllegalStateException("video server unreachable");
-                }));
+        () -> meetingRepository.runIfEmptyActive(meetingId, GRACE, failingStop));
     assertTrue(meetingTestUtils.getMeetingById(stale).orElseThrow().getActive());
   }
 }
