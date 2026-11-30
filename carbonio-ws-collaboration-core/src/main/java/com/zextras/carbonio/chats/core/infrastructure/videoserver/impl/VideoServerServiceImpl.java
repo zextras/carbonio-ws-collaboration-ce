@@ -232,6 +232,9 @@ public class VideoServerServiceImpl implements VideoServerService {
             videoServerMeeting -> {
               VideoServerClient client = clientFor(videoServerMeeting);
 
+              videoServerMeeting
+                  .getVideoServerSessions()
+                  .forEach(session -> destroyParticipantSession(client, meetingId, session));
               destroyAudioBridgeRoom(
                   client,
                   meetingId,

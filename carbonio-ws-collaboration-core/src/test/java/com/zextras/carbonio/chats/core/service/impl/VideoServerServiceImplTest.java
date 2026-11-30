@@ -7,6 +7,7 @@ package com.zextras.carbonio.chats.core.service.impl;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
@@ -57,6 +58,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 @UnitTest
 class VideoServerServiceImplTest {
@@ -714,6 +716,59 @@ class VideoServerServiceImplTest {
       assertEquals(
           VideoServerMessageRequest.create().messageRequest("destroy").apiSecret("token"),
           destroyConnectionRequest);
+    }
+
+    @Test
+    void stopMeeting_testDestroysRemainingParticipantSessions() {
+      VideoServerMeeting videoServerMeeting = createVideoServerMeeting(meeting1Id);
+      videoServerMeeting.videoServerSessions(
+          List.of(
+              VideoServerSession.create()
+                  .userId(user1Id.toString())
+                  .videoServerMeeting(videoServerMeeting)
+                  .connectionId(user1SessionId.toString())
+                  .audioHandleId(user1AudioHandleId.toString())
+                  .videoOutHandleId(user1VideoOutHandleId.toString())
+                  .videoInHandleId(user1VideoInHandleId.toString())
+                  .screenHandleId(user1ScreenHandleId.toString())));
+      VideoServerResponse success = VideoServerResponse.create().status("success");
+      when(videoServerClient.sendHandleVideoServerRequest(any(), any(), any())).thenReturn(success);
+      when(videoServerClient.sendConnectionVideoServerRequest(any(), any())).thenReturn(success);
+      when(videoServerClient.sendAudioBridgeRequest(any(), any(), any()))
+          .thenReturn(AudioBridgeResponse.create().status("success"));
+      when(videoServerClient.sendVideoRoomRequest(any(), any(), any()))
+          .thenReturn(VideoRoomResponse.create().status("success"));
+
+      videoServerService.stopMeeting(meeting1Id.toString());
+
+      InOrder inOrder = inOrder(videoServerClient);
+      for (UUID handleId :
+          List.of(
+              user1AudioHandleId,
+              user1VideoOutHandleId,
+              user1VideoInHandleId,
+              user1ScreenHandleId)) {
+        inOrder
+            .verify(videoServerClient)
+            .sendHandleVideoServerRequest(
+                eq(user1SessionId.toString()), eq(handleId.toString()), any());
+      }
+      inOrder
+          .verify(videoServerClient)
+          .sendConnectionVideoServerRequest(eq(user1SessionId.toString()), any());
+      inOrder
+          .verify(videoServerClient)
+          .sendAudioBridgeRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1AudioHandleId.toString()), any());
+      verify(videoServerClient)
+          .sendVideoRoomRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1VideoHandleId.toString()), any());
+      verify(videoServerClient, times(2))
+          .sendHandleVideoServerRequest(eq(meeting1SessionId.toString()), any(), any());
+      verify(videoServerClient)
+          .sendConnectionVideoServerRequest(eq(meeting1SessionId.toString()), any());
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerMeetingRepository).deleteById(meeting1Id.toString());
     }
 
     @Test
