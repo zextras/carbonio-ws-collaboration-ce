@@ -119,16 +119,19 @@ public class ParticipantServiceImpl implements ParticipantService {
       JoinSettingsDto joinSettingsDto) {
     if (participant.getQueueId().equals(currentUser.getQueueId().toString())) {
       throw new ConflictException("User is already inserted into the meeting");
-    } else {
-      destroyMeetingParticipantClashed(meeting, participant, currentUser, room);
-      addMeetingParticipant(meeting, joinSettingsDto, currentUser, room);
-      participantRepository.update(
-          participant
-              .audioStreamOn(false)
-              .videoStreamOn(false)
-              .screenStreamOn(false)
-              .queueId(currentUser.getQueueId().toString()));
     }
+    joinActiveMeeting(
+        meeting.getId(),
+        () -> {
+          destroyMeetingParticipantClashed(meeting, participant, currentUser, room);
+          addMeetingParticipant(meeting, joinSettingsDto, currentUser, room);
+          participantRepository.update(
+              participant
+                  .audioStreamOn(false)
+                  .videoStreamOn(false)
+                  .screenStreamOn(false)
+                  .queueId(currentUser.getQueueId().toString()));
+        });
     return JoinStatus.ACCEPTED;
   }
 
@@ -161,15 +164,25 @@ public class ParticipantServiceImpl implements ParticipantService {
   @NotNull
   protected JoinStatus joinMeetingParticipant(
       Meeting meeting, UserPrincipal currentUser, Room room, JoinSettingsDto joinSettingsDto) {
-    if (participantRepository.getById(meeting.getId(), currentUser.getId()).isEmpty()) {
-      addMeetingParticipant(meeting, joinSettingsDto, currentUser, room);
-      Participant participant =
-          Participant.create(meeting, currentUser.getId())
-              .queueId(currentUser.getQueueId().toString())
-              .createdAt(OffsetDateTime.now(clock));
-      participantRepository.insert(participant);
-    }
+    joinActiveMeeting(
+        meeting.getId(),
+        () -> {
+          if (participantRepository.getById(meeting.getId(), currentUser.getId()).isEmpty()) {
+            addMeetingParticipant(meeting, joinSettingsDto, currentUser, room);
+            Participant participant =
+                Participant.create(meeting, currentUser.getId())
+                    .queueId(currentUser.getQueueId().toString())
+                    .createdAt(OffsetDateTime.now(clock));
+            participantRepository.insert(participant);
+          }
+        });
     return JoinStatus.ACCEPTED;
+  }
+
+  private void joinActiveMeeting(String meetingId, Runnable join) {
+    if (!participantRepository.withActiveMeetingJoinLock(meetingId, join)) {
+      throw new ConflictException(String.format("Meeting '%s' is not active", meetingId));
+    }
   }
 
   // Handles joining for a permanent meeting

@@ -41,7 +41,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 
 @UnitTest
-class StaleParticipantCleanerTest {
+class MeetingCleanupJobTest {
 
   private ScheduledExecutorService scheduler;
   private ParticipantRepository participantRepository;
@@ -49,7 +49,7 @@ class StaleParticipantCleanerTest {
   private MeetingRepository meetingRepository;
   private MeetingService meetingService;
   private RoomService roomService;
-  private StaleParticipantCleaner cleaner;
+  private MeetingCleanupJob cleaner;
 
   @BeforeEach
   void setUp() {
@@ -62,8 +62,8 @@ class StaleParticipantCleanerTest {
     cleaner = cleanerWith(MockAppConfig.create());
   }
 
-  private StaleParticipantCleaner cleanerWith(AppConfig appConfig) {
-    return new StaleParticipantCleaner(
+  private MeetingCleanupJob cleanerWith(AppConfig appConfig) {
+    return new MeetingCleanupJob(
         participantRepository,
         participantService,
         meetingRepository,
@@ -79,7 +79,8 @@ class StaleParticipantCleanerTest {
   }
 
   private void claimReturns(StaleParticipant... participants) {
-    when(participantRepository.claimStale(Duration.ofHours(12))).thenReturn(List.of(participants));
+    when(participantRepository.claimStaleParticipants(Duration.ofHours(12)))
+        .thenReturn(List.of(participants));
   }
 
   @Test
@@ -98,10 +99,10 @@ class StaleParticipantCleanerTest {
                 .set(ConfigName.STALE_PARTICIPANT_CLEANUP_INTERVAL_IN_HOURS, "0.005"));
 
     cleaner.start();
-    cleaner.run();
+    cleaner.runCleanup();
 
     verifySchedule(Duration.ofSeconds(18));
-    verify(participantRepository).claimStale(Duration.ofSeconds(72));
+    verify(participantRepository).claimStaleParticipants(Duration.ofSeconds(72));
   }
 
   @Test
@@ -113,10 +114,10 @@ class StaleParticipantCleanerTest {
                 .set(ConfigName.STALE_PARTICIPANT_CLEANUP_INTERVAL_IN_HOURS, "0"));
 
     cleaner.start();
-    cleaner.run();
+    cleaner.runCleanup();
 
     verifySchedule(Duration.ofHours(12));
-    verify(participantRepository).claimStale(Duration.ofHours(12));
+    verify(participantRepository).claimStaleParticipants(Duration.ofHours(12));
   }
 
   private void verifySchedule(Duration interval) {
@@ -134,7 +135,7 @@ class StaleParticipantCleanerTest {
     StaleParticipant second = staleParticipant();
     claimReturns(first, second);
 
-    cleaner.run();
+    cleaner.runCleanup();
 
     verify(participantService).removeMeetingParticipant(UUID.fromString(first.queueId()));
     verify(participantService).removeMeetingParticipant(UUID.fromString(second.queueId()));
@@ -151,7 +152,7 @@ class StaleParticipantCleanerTest {
             participant.userId(), participant.meetingId());
 
     try (MockedStatic<ChatsLogger> logger = mockStatic(ChatsLogger.class)) {
-      cleaner.run();
+      cleaner.runCleanup();
 
       logger.verify(() -> ChatsLogger.info(expected));
     }
@@ -173,7 +174,7 @@ class StaleParticipantCleanerTest {
             failing.userId(), failing.meetingId(), failure.getMessage());
 
     try (MockedStatic<ChatsLogger> logger = mockStatic(ChatsLogger.class)) {
-      cleaner.run();
+      cleaner.runCleanup();
 
       logger.verify(() -> ChatsLogger.warn(expected));
     }
@@ -182,9 +183,10 @@ class StaleParticipantCleanerTest {
 
   @Test
   void aFailingClaimDoesNotCancelLaterRuns() {
-    when(participantRepository.claimStale(any())).thenThrow(new IllegalStateException("db down"));
+    when(participantRepository.claimStaleParticipants(any()))
+        .thenThrow(new IllegalStateException("db down"));
 
-    assertDoesNotThrow(cleaner::run);
+    assertDoesNotThrow(cleaner::runCleanup);
   }
 
   private Meeting emptyMeetingInRoomWith(Subscription... members) {
@@ -197,7 +199,7 @@ class StaleParticipantCleanerTest {
   private static final Duration GRACE = Duration.ofMinutes(5);
 
   private void emptyActiveMeetings(Meeting... meetings) {
-    when(meetingRepository.getEmptyActive(GRACE)).thenReturn(List.of(meetings));
+    when(meetingRepository.findEmptyActiveMeetings(GRACE)).thenReturn(List.of(meetings));
     when(meetingService.stopMeetingIfEmpty(any(), any(), eq(GRACE))).thenReturn(true);
   }
 
@@ -217,7 +219,7 @@ class StaleParticipantCleanerTest {
     Meeting second = emptyMeetingInRoomWith(member(owner, true));
     emptyActiveMeetings(first, second);
 
-    cleaner.run();
+    cleaner.runCleanup();
 
     verifyStopped(owner, first);
     verifyStopped(owner, second);
@@ -228,7 +230,7 @@ class StaleParticipantCleanerTest {
     Meeting meeting = emptyMeetingInRoomWith(member(UUID.randomUUID().toString(), false));
     emptyActiveMeetings(meeting);
 
-    cleaner.run();
+    cleaner.runCleanup();
 
     verify(meetingService, never()).stopMeetingIfEmpty(any(), any(), any());
   }
@@ -250,7 +252,7 @@ class StaleParticipantCleanerTest {
             failing.getId(), failure.getMessage());
 
     try (MockedStatic<ChatsLogger> logger = mockStatic(ChatsLogger.class)) {
-      cleaner.run();
+      cleaner.runCleanup();
 
       logger.verify(() -> ChatsLogger.warn(expected));
     }
@@ -263,7 +265,7 @@ class StaleParticipantCleanerTest {
     emptyActiveMeetings(meeting);
 
     try (MockedStatic<ChatsLogger> logger = mockStatic(ChatsLogger.class)) {
-      cleaner.run();
+      cleaner.runCleanup();
 
       logger.verify(
           () ->

@@ -594,7 +594,7 @@ class MeetingServiceImplTest {
                       .type(RoomTypeDto.GROUP)
                       .subscriptions(
                           List.of(Subscription.create().userId(user1Id.toString()).owner(true)))));
-      when(meetingRepository.runIfEmptyActive(
+      when(meetingRepository.withLockedEmptyActiveMeeting(
               eq(meetingId.toString()), eq(Duration.ZERO), any(Runnable.class)))
           .thenAnswer(
               invocation -> {
@@ -622,7 +622,7 @@ class MeetingServiceImplTest {
               UserPrincipal.create(user1Id), meetingId, Duration.ZERO));
 
       verify(meetingRepository)
-          .runIfEmptyActive(eq(meetingId.toString()), eq(Duration.ZERO), any());
+          .withLockedEmptyActiveMeeting(eq(meetingId.toString()), eq(Duration.ZERO), any());
       verifyNoInteractions(videoServerService, participantService, eventDispatcher);
     }
 

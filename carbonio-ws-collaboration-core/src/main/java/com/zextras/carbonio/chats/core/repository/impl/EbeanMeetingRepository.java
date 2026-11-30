@@ -68,30 +68,38 @@ public class EbeanMeetingRepository implements MeetingRepository {
   }
 
   @Override
-  public List<Meeting> getEmptyActive(Duration startedFor) {
-    return emptyActive(startedFor).findList();
+  public List<Meeting> findEmptyActiveMeetings(Duration minimumMeetingAge) {
+    return emptyActiveMeetings(minimumMeetingAge).findList();
   }
 
-  // Skipping a locked meeting is safe: whoever holds the lock is already stopping it.
   @Override
   @Transactional
-  public boolean runIfEmptyActive(String meetingId, Duration startedFor, Runnable action) {
-    boolean found =
-        emptyActive(startedFor).idEq(meetingId).forUpdateSkipLocked().findOneOrEmpty().isPresent();
-    if (found) {
-      action.run();
+  public boolean withLockedEmptyActiveMeeting(
+      String meetingId, Duration minimumMeetingAge, Runnable action) {
+    if (db.find(Meeting.class)
+        .where()
+        .idEq(meetingId)
+        .eq("active", true)
+        .forUpdateSkipLocked()
+        .findOneOrEmpty()
+        .isEmpty()) {
+      return false;
     }
-    return found;
+    if (!emptyActiveMeetings(minimumMeetingAge).idEq(meetingId).exists()) {
+      return false;
+    }
+    action.run();
+    return true;
   }
 
-  private ExpressionList<Meeting> emptyActive(Duration startedFor) {
+  private ExpressionList<Meeting> emptyActiveMeetings(Duration minimumMeetingAge) {
     return db.find(Meeting.class)
         .where()
         .eq("active", true)
         .isEmpty("participants")
         .or()
         .isNull("startedAt")
-        .lt("startedAt", OffsetDateTime.now(ZoneOffset.UTC).minus(startedFor))
+        .lt("startedAt", OffsetDateTime.now(ZoneOffset.UTC).minus(minimumMeetingAge))
         .endOr();
   }
 }

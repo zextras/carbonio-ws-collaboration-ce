@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -130,6 +131,12 @@ class ParticipantServiceImplTest {
 
   @BeforeEach
   void init() {
+    when(participantRepository.withActiveMeetingJoinLock(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              invocation.<Runnable>getArgument(1).run();
+              return true;
+            });
     when(clock.instant()).thenReturn(Instant.parse("2022-01-01T11:00:00Z"));
     when(clock.getZone()).thenReturn(ZoneId.systemDefault());
 
@@ -220,6 +227,25 @@ class ParticipantServiceImplTest {
   class InsertPermanentMeetingParticipantTests {
 
     @Test
+    void doesNotCallJanusWhenCleanupHasAlreadyStoppedTheMeeting() {
+      UserPrincipal currentUser = UserPrincipal.create(user3Id).queueId(user3Queue1);
+      when(meetingService.getMeetingEntity(permanentMeetingId))
+          .thenReturn(Optional.of(permanentMeeting));
+      when(roomService.getRoom(roomId)).thenReturn(Optional.of(room));
+      doReturn(false)
+          .when(participantRepository)
+          .withActiveMeetingJoinLock(eq(permanentMeetingId.toString()), any());
+
+      assertThrows(
+          ConflictException.class,
+          () ->
+              participantService.insertMeetingParticipant(
+                  permanentMeetingId, JoinSettingsDto.create(), currentUser));
+
+      verifyNoInteractions(videoServerService, eventDispatcher);
+    }
+
+    @Test
     @DisplayName("It inserts the current user as meeting participant")
     void insertMeetingParticipant_testOk() {
       UserPrincipal currentUser = UserPrincipal.create(user3Id).queueId(user3Queue1);
@@ -252,6 +278,8 @@ class ParticipantServiceImplTest {
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
               MeetingParticipantJoined.create().meetingId(permanentMeetingId).userId(user3Id));
+      verify(participantRepository)
+          .withActiveMeetingJoinLock(eq(permanentMeetingId.toString()), any());
       verifyNoMoreInteractions(
           meetingService, roomService, participantRepository, videoServerService, eventDispatcher);
     }
@@ -301,6 +329,8 @@ class ParticipantServiceImplTest {
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
               MeetingParticipantJoined.create().meetingId(permanentMeetingId).userId(user2Id));
+      verify(participantRepository)
+          .withActiveMeetingJoinLock(eq(permanentMeetingId.toString()), any());
       verifyNoMoreInteractions(
           meetingService, roomService, participantRepository, videoServerService, eventDispatcher);
     }
@@ -382,6 +412,8 @@ class ParticipantServiceImplTest {
       assertEquals(JoinStatus.ACCEPTED, meetingJoinStatus);
       verify(meetingService, times(1)).getMeetingEntity(scheduledMeetingId);
       verify(roomService, times(1)).getRoom(scheduledRoomId);
+      verify(participantRepository)
+          .withActiveMeetingJoinLock(eq(scheduledMeetingId.toString()), any());
       verify(participantRepository, times(1))
           .getById(scheduledMeetingId.toString(), user1Id.toString());
       verify(participantRepository, times(1))
@@ -448,6 +480,8 @@ class ParticipantServiceImplTest {
       verify(videoServerService, times(1))
           .addMeetingParticipant(
               user1Id.toString(), newQueue.toString(), scheduledMeetingId.toString(), false, true);
+      verify(participantRepository)
+          .withActiveMeetingJoinLock(eq(scheduledMeetingId.toString()), any());
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
               List.of(user1Id.toString()),

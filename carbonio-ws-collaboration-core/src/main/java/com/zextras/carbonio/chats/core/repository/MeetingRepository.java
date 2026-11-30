@@ -23,7 +23,8 @@ public interface MeetingRepository {
 
   void delete(Meeting meeting);
 
-  List<Meeting> getEmptyActive(Duration startedFor);
+  List<Meeting> findEmptyActiveMeetings(Duration minimumMeetingAge);
 
-  boolean runIfEmptyActive(String meetingId, Duration startedFor, Runnable action);
+  boolean withLockedEmptyActiveMeeting(
+      String meetingId, Duration minimumMeetingAge, Runnable action);
 }

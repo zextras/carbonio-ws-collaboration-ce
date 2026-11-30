@@ -70,16 +70,16 @@ class ParticipantRepositoryIT {
   }
 
   @Test
-  void claimStale_returnsOnlyParticipantsUntouchedForLongerThanTheThreshold() {
+  void claimStaleParticipants_returnsOnlyParticipantsUntouchedForLongerThanTheThreshold() {
     assertEquals(
         List.of(new StaleParticipant(meetingId.toString(), staleUserId.toString(), staleQueueId)),
-        participantRepository.claimStale(TWELVE_HOURS));
+        participantRepository.claimStaleParticipants(TWELVE_HOURS));
   }
 
   @Test
-  void claimStale_doesNotReturnTheSameParticipantTwice() {
-    participantRepository.claimStale(TWELVE_HOURS);
+  void claimStaleParticipants_doesNotReturnTheSameParticipantTwice() {
+    participantRepository.claimStaleParticipants(TWELVE_HOURS);
 
-    assertTrue(participantRepository.claimStale(TWELVE_HOURS).isEmpty());
+    assertTrue(participantRepository.claimStaleParticipants(TWELVE_HOURS).isEmpty());
   }
 }

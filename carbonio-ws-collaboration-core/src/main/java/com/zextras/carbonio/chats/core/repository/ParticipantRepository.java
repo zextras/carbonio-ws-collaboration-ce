@@ -30,5 +30,7 @@ public interface ParticipantRepository {
 
   void clear(String meetingId);
 
-  List<StaleParticipant> claimStale(Duration staleAfter);
+  List<StaleParticipant> claimStaleParticipants(Duration staleParticipantAge);
+
+  boolean withActiveMeetingJoinLock(String meetingId, Runnable join);
 }

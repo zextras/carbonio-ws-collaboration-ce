@@ -28,7 +28,7 @@ public interface MeetingService {
 
   MeetingDto stopMeeting(UserPrincipal user, UUID meetingId);
 
-  boolean stopMeetingIfEmpty(UserPrincipal user, UUID meetingId, Duration startedFor);
+  boolean stopMeetingIfEmpty(UserPrincipal user, UUID meetingId, Duration minimumMeetingAge);
 
   List<MeetingDto> getMeetings(UserPrincipal currentUser);
 

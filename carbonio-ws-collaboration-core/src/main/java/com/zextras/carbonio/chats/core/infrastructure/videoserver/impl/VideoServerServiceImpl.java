@@ -1173,16 +1173,16 @@ public class VideoServerServiceImpl implements VideoServerService {
             videoServerMeeting.getAudioHandleId(),
             videoServerPluginRequest,
             null);
-    if (!isGone(response.getError())) {
+    if (!isJanusSessionOrHandleNotFound(response.getError())) {
       return response;
     }
-    return withTemporaryHandle(
+    return withTemporaryJanusSession(
         client,
         JANUS_AUDIOBRIDGE_PLUGIN,
         String.format(MEETING_AUDIO_OPAQUE_ID_PATTERN, videoServerMeeting.getMeetingId()),
-        (connectionId, handleId) ->
+        (temporarySessionId, temporaryHandleId) ->
             sendAudioBridgePluginMessage(
-                client, connectionId, handleId, videoServerPluginRequest, null));
+                client, temporarySessionId, temporaryHandleId, videoServerPluginRequest, null));
   }
 
   protected VideoRoomResponse sendMeetingVideoRoomMessage(
@@ -1196,36 +1196,37 @@ public class VideoServerServiceImpl implements VideoServerService {
             videoServerMeeting.getVideoHandleId(),
             videoServerPluginRequest,
             null);
-    if (!isGone(response.getError())) {
+    if (!isJanusSessionOrHandleNotFound(response.getError())) {
       return response;
     }
-    return withTemporaryHandle(
+    return withTemporaryJanusSession(
         client,
         JANUS_VIDEOROOM_PLUGIN,
         String.format(MEETING_VIDEO_OPAQUE_ID_PATTERN, videoServerMeeting.getMeetingId()),
-        (connectionId, handleId) ->
+        (temporarySessionId, temporaryHandleId) ->
             sendVideoRoomPluginMessage(
-                client, connectionId, handleId, videoServerPluginRequest, null));
+                client, temporarySessionId, temporaryHandleId, videoServerPluginRequest, null));
   }
 
-  private static boolean isGone(@Nullable PluginErrorResponse error) {
+  private static boolean isJanusSessionOrHandleNotFound(@Nullable PluginErrorResponse error) {
     return error != null
         && (error.getCode() == JANUS_ERROR_SESSION_NOT_FOUND
             || error.getCode() == JANUS_ERROR_HANDLE_NOT_FOUND);
   }
 
-  // Rooms outlive the session that created them, so any session can still reach them.
-  private <T> T withTemporaryHandle(
+  // Janus rooms can outlive the session that created them.
+  private <T> T withTemporaryJanusSession(
       VideoServerClient client,
       String pluginName,
       String opaqueId,
-      BiFunction<String, String, T> request) {
-    String connectionId = createMeetingConnection(client).getDataId();
+      BiFunction<String, String, T> sendRequest) {
+    String temporarySessionId = createMeetingConnection(client).getDataId();
     try {
-      return request.apply(
-          connectionId, attachToPlugin(client, connectionId, pluginName, opaqueId).getDataId());
+      String temporaryHandleId =
+          attachToPlugin(client, temporarySessionId, pluginName, opaqueId).getDataId();
+      return sendRequest.apply(temporarySessionId, temporaryHandleId);
     } finally {
-      destroyConnection(client, connectionId);
+      destroyConnection(client, temporarySessionId);
     }
   }
 

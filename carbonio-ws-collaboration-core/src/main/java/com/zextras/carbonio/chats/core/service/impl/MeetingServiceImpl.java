@@ -153,9 +153,10 @@ public class MeetingServiceImpl implements MeetingService {
   }
 
   @Override
-  public boolean stopMeetingIfEmpty(UserPrincipal user, UUID meetingId, Duration startedFor) {
-    return meetingRepository.runIfEmptyActive(
-        meetingId.toString(), startedFor, () -> stopMeeting(user, meetingId));
+  public boolean stopMeetingIfEmpty(
+      UserPrincipal user, UUID meetingId, Duration minimumMeetingAge) {
+    return meetingRepository.withLockedEmptyActiveMeeting(
+        meetingId.toString(), minimumMeetingAge, () -> stopMeeting(user, meetingId));
   }
 
   @Override
