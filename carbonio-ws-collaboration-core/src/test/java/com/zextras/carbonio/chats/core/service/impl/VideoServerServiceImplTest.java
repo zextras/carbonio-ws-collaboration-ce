@@ -3083,6 +3083,46 @@ class VideoServerServiceImplTest {
       verify(videoServerMeetingRepository).getById(meeting1Id.toString());
       verify(videoServerMeetingRepository).deleteById(meeting1Id.toString());
     }
+
+    @Test
+    void leave_fromARestartedVideoServerThatNoLongerHasTheSession_stillForgetsIt() {
+      VideoServerSession videoServerSession = joinUser1(createVideoServerMeeting(meeting1Id));
+      VideoServerResponse noSuchSession = VideoServerResponse.create().status("error");
+      when(videoServerClient.sendHandleVideoServerRequest(any(), any(), any()))
+          .thenReturn(noSuchSession);
+      when(videoServerClient.sendConnectionVideoServerRequest(any(), any()))
+          .thenReturn(noSuchSession);
+
+      videoServerService.destroyMeetingParticipant(user1Id.toString(), meeting1Id.toString());
+
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerClient, times(4)).sendHandleVideoServerRequest(any(), any(), any());
+      verify(videoServerClient).sendConnectionVideoServerRequest(any(), any());
+      verify(videoServerSessionRepository).remove(videoServerSession);
+    }
+
+    @Test
+    void stop_onARestartedVideoServerThatNoLongerHasTheMeeting_stillForgetsIt() {
+      createVideoServerMeeting(meeting1Id);
+      VideoServerResponse noSuchSession = VideoServerResponse.create().status("error");
+      when(videoServerClient.sendAudioBridgeRequest(any(), any(), any()))
+          .thenReturn(AudioBridgeResponse.create().status("error"));
+      when(videoServerClient.sendVideoRoomRequest(any(), any(), any()))
+          .thenReturn(VideoRoomResponse.create().status("error"));
+      when(videoServerClient.sendHandleVideoServerRequest(any(), any(), any()))
+          .thenReturn(noSuchSession);
+      when(videoServerClient.sendConnectionVideoServerRequest(any(), any()))
+          .thenReturn(noSuchSession);
+
+      videoServerService.stopMeeting(meeting1Id.toString());
+
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerClient).sendAudioBridgeRequest(any(), any(), any());
+      verify(videoServerClient).sendVideoRoomRequest(any(), any(), any());
+      verify(videoServerClient, times(2)).sendHandleVideoServerRequest(any(), any(), any());
+      verify(videoServerClient).sendConnectionVideoServerRequest(any(), any());
+      verify(videoServerMeetingRepository).deleteById(meeting1Id.toString());
+    }
   }
 
   @Nested

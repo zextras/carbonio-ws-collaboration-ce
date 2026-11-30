@@ -345,6 +345,16 @@ class VideoServerMonitorTest {
   }
 
   @Test
+  void aShutDownVideoServer_staysShutDown_withoutHeartbeatsForOverAMinute() {
+    monitor.onShutdown("vs-1");
+    elapse(Duration.ofSeconds(61));
+
+    runHeartbeatCheck();
+
+    assertTrue(monitor.isShutDown("vs-1"));
+  }
+
+  @Test
   void aVideoServerSilentForOverAMinute_isNotShutDown() {
     monitor.onHeartbeat("vs-1");
     elapse(Duration.ofSeconds(61));
