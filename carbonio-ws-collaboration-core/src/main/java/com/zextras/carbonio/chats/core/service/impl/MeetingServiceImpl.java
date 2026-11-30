@@ -134,18 +134,7 @@ public class MeetingServiceImpl implements MeetingService {
 
   @Override
   public MeetingDto stopMeeting(UserPrincipal user, UUID meetingId) {
-    return meetingRepository
-        .runIfActive(meetingId.toString(), () -> stopActive(user, validateMeeting(meetingId)))
-        .orElseGet(() -> meetingMapper.ent2dto(validateMeeting(meetingId)));
-  }
-
-  @Override
-  public boolean stopMeetingIfEmpty(UserPrincipal user, UUID meetingId, Duration startedFor) {
-    return meetingRepository.runIfEmptyActive(
-        meetingId.toString(), startedFor, () -> stopActive(user, validateMeeting(meetingId)));
-  }
-
-  private MeetingDto stopActive(UserPrincipal user, Meeting meeting) {
+    Meeting meeting = validateMeeting(meetingId);
     OffsetDateTime startedAt = meeting.getStartedAt();
 
     Meeting updatedMeeting = deactivateMeeting(user.getId(), meeting);
@@ -161,6 +150,12 @@ public class MeetingServiceImpl implements MeetingService {
             });
 
     return meetingMapper.ent2dto(updatedMeeting);
+  }
+
+  @Override
+  public boolean stopMeetingIfEmpty(UserPrincipal user, UUID meetingId, Duration startedFor) {
+    return meetingRepository.runIfEmptyActive(
+        meetingId.toString(), startedFor, () -> stopMeeting(user, meetingId));
   }
 
   @Override

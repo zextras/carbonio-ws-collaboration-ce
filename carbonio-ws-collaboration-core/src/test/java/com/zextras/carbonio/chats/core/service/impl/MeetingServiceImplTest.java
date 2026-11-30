@@ -52,9 +52,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Supplier;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.BeforeEach;
 
 @UnitTest
 class MeetingServiceImplTest {
@@ -393,12 +391,6 @@ class MeetingServiceImplTest {
   @DisplayName("Stop meeting tests")
   class StopMeetingTests {
 
-    @BeforeEach
-    void meetingStillActive() {
-      when(meetingRepository.runIfActive(any(), any()))
-          .thenAnswer(invocation -> Optional.of(invocation.<Supplier<?>>getArgument(1).get()));
-    }
-
     @Test
     @DisplayName("Stops a meeting")
     void stopMeeting_testOk() {
@@ -442,7 +434,6 @@ class MeetingServiceImplTest {
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString()),
               MeetingStopped.create().meetingId(meetingId));
-      verify(meetingRepository).runIfActive(eq(meetingId.toString()), any());
       verifyNoMoreInteractions(
           participantService, videoServerService, membersService, meetingRepository);
     }
@@ -493,7 +484,6 @@ class MeetingServiceImplTest {
               MeetingStopped.create().meetingId(meetingId));
       verify(membersService, times(1)).deleteRoomMember(user2Id.toString(), room);
       verify(membersService, times(1)).deleteRoomMember(user3Id.toString(), room);
-      verify(meetingRepository).runIfActive(eq(meetingId.toString()), any());
       verifyNoMoreInteractions(
           participantService, videoServerService, membersService, meetingRepository);
     }
@@ -583,15 +573,18 @@ class MeetingServiceImplTest {
       verifyNoInteractions(messageDispatcher);
     }
 
-    private Meeting stoppableMeeting(UUID meetingId, UUID roomId) {
-      Meeting meeting =
-          Meeting.create()
-              .roomId(roomId.toString())
-              .name("test")
-              .meetingType(MeetingType.PERMANENT)
-              .id(meetingId.toString())
-              .active(true);
-      when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
+    @Test
+    void stopMeetingIfEmpty_testStopsWhenTheMeetingIsStillEmpty() {
+      UUID meetingId = UUID.randomUUID();
+      UUID roomId = UUID.randomUUID();
+      when(meetingRepository.getById(meetingId.toString()))
+          .thenReturn(
+              Optional.of(
+                  Meeting.create()
+                      .id(meetingId.toString())
+                      .roomId(roomId.toString())
+                      .meetingType(MeetingType.PERMANENT)
+                      .active(true)));
       when(meetingRepository.update(any())).thenAnswer(invocation -> invocation.getArgument(0));
       when(roomService.getRoom(roomId))
           .thenReturn(
@@ -601,26 +594,6 @@ class MeetingServiceImplTest {
                       .type(RoomTypeDto.GROUP)
                       .subscriptions(
                           List.of(Subscription.create().userId(user1Id.toString()).owner(true)))));
-      return meeting;
-    }
-
-    @Test
-    void stopMeeting_testIgnoresAMeetingNoLongerActive() {
-      UUID meetingId = UUID.randomUUID();
-      stoppableMeeting(meetingId, UUID.randomUUID()).active(false);
-      doReturn(Optional.empty()).when(meetingRepository).runIfActive(any(), any());
-
-      MeetingDto meeting = meetingService.stopMeeting(UserPrincipal.create(user1Id), meetingId);
-
-      assertFalse(meeting.isActive());
-      verifyNoInteractions(videoServerService, participantService, eventDispatcher);
-    }
-
-    @Test
-    void stopMeetingIfEmpty_testStopsWhenTheMeetingIsStillEmpty() {
-      UUID meetingId = UUID.randomUUID();
-      UUID roomId = UUID.randomUUID();
-      stoppableMeeting(meetingId, roomId);
       when(meetingRepository.runIfEmptyActive(
               eq(meetingId.toString()), eq(Duration.ZERO), any(Runnable.class)))
           .thenAnswer(
@@ -670,7 +643,6 @@ class MeetingServiceImplTest {
           exception.getMessage());
 
       verify(meetingRepository, times(1)).getById(meeting1Id.toString());
-      verify(meetingRepository).runIfActive(eq(meeting1Id.toString()), any());
       verifyNoMoreInteractions(meetingRepository);
       verifyNoInteractions(
           membersService, participantService, videoServerService, eventDispatcher, roomService);

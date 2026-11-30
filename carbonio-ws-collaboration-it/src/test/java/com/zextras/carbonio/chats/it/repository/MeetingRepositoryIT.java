@@ -22,11 +22,7 @@ import io.ebean.Transaction;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 
 @ApiIntegrationTest
@@ -142,47 +138,5 @@ class MeetingRepositoryIT {
         IllegalStateException.class,
         () -> meetingRepository.runIfEmptyActive(meetingId, GRACE, failingStop));
     assertTrue(meetingTestUtils.getMeetingById(stale).orElseThrow().getActive());
-  }
-
-  @Test
-  void runIfActive_runsTheActionOnlyForAnActiveMeeting() {
-    UUID active = meeting(true, "1 minute");
-    UUID stopped = meeting(false, "1 minute");
-
-    assertEquals(
-        Optional.of("stopped"), meetingRepository.runIfActive(active.toString(), () -> "stopped"));
-    assertEquals(
-        Optional.empty(), meetingRepository.runIfActive(stopped.toString(), () -> "stopped"));
-  }
-
-  @Test
-  void runIfActive_waitsForAStopInProgressAndSkipsTheMeetingItStopped() throws Exception {
-    UUID meetingId = meeting(true, "1 minute");
-
-    try (Transaction stop = database.createTransaction()) {
-      stopInTransaction(stop, meetingId);
-      CompletableFuture<Optional<String>> secondStop =
-          CompletableFuture.supplyAsync(
-              () -> meetingRepository.runIfActive(meetingId.toString(), () -> "stopped twice"));
-      assertThrows(TimeoutException.class, () -> secondStop.get(300, TimeUnit.MILLISECONDS));
-
-      stop.commit();
-      assertEquals(Optional.empty(), secondStop.get(10, TimeUnit.SECONDS));
-    }
-  }
-
-  private void stopInTransaction(Transaction transaction, UUID meetingId) {
-    database
-        .find(Meeting.class)
-        .where()
-        .idEq(meetingId.toString())
-        .forUpdate()
-        .usingTransaction(transaction)
-        .findOne();
-    database.execute(
-        database
-            .sqlUpdate("UPDATE CHATS.MEETING SET ACTIVE = false WHERE ID = :id")
-            .setParameter("id", meetingId.toString()),
-        transaction);
   }
 }

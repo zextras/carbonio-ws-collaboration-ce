@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -223,14 +224,13 @@ class StaleParticipantCleanerTest {
   }
 
   @Test
-  void stopsAsAMemberWhenTheRoomHasNoOwner() {
-    String member = UUID.randomUUID().toString();
-    Meeting meeting = emptyMeetingInRoomWith(member(member, false));
+  void skipsAMeetingWhoseRoomHasNoOwner() {
+    Meeting meeting = emptyMeetingInRoomWith(member(UUID.randomUUID().toString(), false));
     emptyActiveMeetings(meeting);
 
     cleaner.run();
 
-    verifyStopped(member, meeting);
+    verify(meetingService, never()).stopMeetingIfEmpty(any(), any(), any());
   }
 
   @Test

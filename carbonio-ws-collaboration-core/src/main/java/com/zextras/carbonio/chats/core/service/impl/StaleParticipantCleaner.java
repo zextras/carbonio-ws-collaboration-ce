@@ -9,7 +9,6 @@ import com.google.inject.Singleton;
 import com.zextras.carbonio.chats.core.config.AppConfig;
 import com.zextras.carbonio.chats.core.config.ConfigName;
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
-import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
 import com.zextras.carbonio.chats.core.data.model.StaleParticipant;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
@@ -21,7 +20,6 @@ import com.zextras.carbonio.chats.core.service.RoomService;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
 import java.math.BigDecimal;
 import java.time.Duration;
-import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -143,7 +141,7 @@ public class StaleParticipantCleaner {
   private void stop(Meeting meeting) {
     try {
       if (meetingService.stopMeetingIfEmpty(
-          UserPrincipal.create(roomMember(meeting.getRoomId())),
+          UserPrincipal.create(roomOwner(meeting.getRoomId())),
           UUID.fromString(meeting.getId()),
           EMPTY_MEETING_GRACE)) {
         ChatsLogger.info(
@@ -157,14 +155,12 @@ public class StaleParticipantCleaner {
     }
   }
 
-  private String roomMember(String roomId) {
-    List<Subscription> members =
-        roomService.getRoom(UUID.fromString(roomId)).map(Room::getSubscriptions).orElse(List.of());
-    return members.stream()
+  private String roomOwner(String roomId) {
+    return roomService.getRoom(UUID.fromString(roomId)).stream()
+        .flatMap(room -> room.getSubscriptions().stream())
         .filter(Subscription::isOwner)
-        .findFirst()
-        .or(() -> members.stream().findFirst())
         .map(Subscription::getUserId)
-        .orElseThrow(() -> new IllegalStateException("Room '" + roomId + "' has no members"));
+        .findFirst()
+        .orElseThrow(() -> new IllegalStateException("Room '" + roomId + "' has no owner"));
   }
 }

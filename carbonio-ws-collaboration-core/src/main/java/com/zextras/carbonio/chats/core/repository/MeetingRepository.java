@@ -8,7 +8,6 @@ import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
-import java.util.function.Supplier;
 
 public interface MeetingRepository {
 
@@ -27,6 +26,4 @@ public interface MeetingRepository {
   List<Meeting> getEmptyActive(Duration startedFor);
 
   boolean runIfEmptyActive(String meetingId, Duration startedFor, Runnable action);
-
-  <T> Optional<T> runIfActive(String meetingId, Supplier<T> action);
 }

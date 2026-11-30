@@ -31,6 +31,4 @@ public interface ParticipantRepository {
   void clear(String meetingId);
 
   List<StaleParticipant> claimStale(Duration staleAfter);
-
-  boolean insertIfMeetingActive(Participant participant);
 }
