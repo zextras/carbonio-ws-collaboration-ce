@@ -85,7 +85,6 @@ service-discover service-token prune-legacy --service carbonio-ws-collaboration 
 # Limit token visibility as much as possible
 export -n CONSUL_HTTP_TOKEN
 trap - EXIT
-rc=$?
 cat << 'EOF'
 
 Sidecar Config (overridable by /etc/zextras/service-discover/carbonio-ws-collaboration.env, apply with carbonio-ws-collaboration-setup)
@@ -98,4 +97,3 @@ Sidecar Config (overridable by /etc/zextras/service-discover/carbonio-ws-collabo
 └────────────────┴─────────┘
 
 EOF
-exit "${rc}"
