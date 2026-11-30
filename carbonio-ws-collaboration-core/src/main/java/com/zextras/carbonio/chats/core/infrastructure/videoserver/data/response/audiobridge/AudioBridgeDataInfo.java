@@ -30,7 +30,9 @@ public class AudioBridgeDataInfo {
 
   private List<AudioBridgeDataParticipant> participants;
 
+  @JsonProperty("error_code")
   private String errorCode;
+
   private String error;
 
   public static AudioBridgeDataInfo create() {

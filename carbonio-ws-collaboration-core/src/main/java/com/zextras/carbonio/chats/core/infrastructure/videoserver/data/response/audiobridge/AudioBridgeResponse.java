@@ -105,6 +105,14 @@ public class AudioBridgeResponse {
   }
 
   @JsonIgnore
+  public String getPluginErrorCode() {
+    return Optional.ofNullable(getPluginData())
+        .map(AudioBridgePluginData::getDataInfo)
+        .map(AudioBridgeDataInfo::getErrorCode)
+        .orElse(null);
+  }
+
+  @JsonIgnore
   public String getAudioBridge() {
     return Optional.ofNullable(getPluginData())
         .map(AudioBridgePluginData::getDataInfo)

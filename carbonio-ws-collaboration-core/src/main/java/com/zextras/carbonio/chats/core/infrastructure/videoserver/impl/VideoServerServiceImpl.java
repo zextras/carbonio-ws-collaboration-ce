@@ -58,6 +58,8 @@ public class VideoServerServiceImpl implements VideoServerService {
   private static final String JANUS_AUDIOBRIDGE_PLUGIN = "janus.plugin.audiobridge";
   private static final long JANUS_ERROR_SESSION_NOT_FOUND = 458;
   private static final long JANUS_ERROR_HANDLE_NOT_FOUND = 459;
+  private static final String AUDIOBRIDGE_ERROR_ROOM_EXISTS = "486";
+  private static final String VIDEOROOM_ERROR_ROOM_EXISTS = "427";
 
   private static final String AUDIO_VIDEO_PATTERN_NAME_WITH_TIMESTAMP = "%s_%s_%s";
   private static final String DATE_TIME_DEFAULT_FORMAT = "yyyyMMdd'T'HHmmss";
@@ -118,13 +120,8 @@ public class VideoServerServiceImpl implements VideoServerService {
     String audioHandleId = audioPluginResponse.getDataId();
     String videoHandleId = videoPluginResponse.getDataId();
 
-    AudioBridgeResponse audioRoomResponse =
-        createAudioBridgeRoom(client, meetingId, connectionId, audioHandleId);
-    VideoRoomResponse videoRoomResponse =
-        createVideoRoom(client, meetingId, connectionId, videoHandleId);
-
-    String audioRoomId = audioRoomResponse.getRoom();
-    String videoRoomId = videoRoomResponse.getRoom();
+    String audioRoomId = createAudioBridgeRoom(client, meetingId, connectionId, audioHandleId);
+    String videoRoomId = createVideoRoom(client, meetingId, connectionId, videoHandleId);
 
     videoServerMeetingRepository.insert(
         VideoServerMeeting.create()
@@ -165,12 +162,13 @@ public class VideoServerServiceImpl implements VideoServerService {
     return response;
   }
 
-  private AudioBridgeResponse createAudioBridgeRoom(
+  private String createAudioBridgeRoom(
       VideoServerClient client, String meetingId, String connectionId, String audioHandleId) {
+    String roomId = AudioBridgeCreateRequest.ROOM_DEFAULT + meetingId;
     AudioBridgeCreateRequest audioRequest =
         AudioBridgeCreateRequest.create()
             .request(AudioBridgeCreateRequest.CREATE)
-            .room(AudioBridgeCreateRequest.ROOM_DEFAULT + meetingId)
+            .room(roomId)
             .permanent(false)
             .description(AudioBridgeCreateRequest.DESCRIPTION_DEFAULT + meetingId)
             .isPrivate(false)
@@ -182,24 +180,29 @@ public class VideoServerServiceImpl implements VideoServerService {
 
     AudioBridgeResponse response =
         sendAudioBridgePluginMessage(client, connectionId, audioHandleId, audioRequest, null);
-    if (!AudioBridgeResponse.CREATED.equals(response.getAudioBridge())) {
-      throw new VideoServerException(
-          "An error occurred when creating an audiobridge room for the connection "
-              + connectionId
-              + " with plugin "
-              + audioHandleId
-              + " for the meeting "
-              + meetingId);
+    if (AudioBridgeResponse.CREATED.equals(response.getAudioBridge())) {
+      return response.getRoom();
     }
-    return response;
+    if (AUDIOBRIDGE_ERROR_ROOM_EXISTS.equals(response.getPluginErrorCode())) {
+      ChatsLogger.info("Reusing audio bridge room " + roomId + " left on the video server");
+      return roomId;
+    }
+    throw new VideoServerException(
+        "An error occurred when creating an audiobridge room for the connection "
+            + connectionId
+            + " with plugin "
+            + audioHandleId
+            + " for the meeting "
+            + meetingId);
   }
 
-  private VideoRoomResponse createVideoRoom(
+  private String createVideoRoom(
       VideoServerClient client, String meetingId, String connectionId, String videoHandleId) {
+    String roomId = VideoRoomCreateRequest.ROOM_DEFAULT + meetingId;
     VideoRoomCreateRequest videoRequest =
         VideoRoomCreateRequest.create()
             .request(VideoRoomCreateRequest.CREATE)
-            .room(VideoRoomCreateRequest.ROOM_DEFAULT + meetingId)
+            .room(roomId)
             .permanent(false)
             .description(VideoRoomCreateRequest.DESCRIPTION_DEFAULT + meetingId)
             .isPrivate(false)
@@ -216,16 +219,20 @@ public class VideoServerServiceImpl implements VideoServerService {
 
     VideoRoomResponse response =
         sendVideoRoomPluginMessage(client, connectionId, videoHandleId, videoRequest, null);
-    if (!VideoRoomResponse.CREATED.equals(response.getVideoRoom())) {
-      throw new VideoServerException(
-          "An error occurred when creating a videoroom room for the connection "
-              + connectionId
-              + " with plugin "
-              + videoHandleId
-              + " for the meeting "
-              + meetingId);
+    if (VideoRoomResponse.CREATED.equals(response.getVideoRoom())) {
+      return response.getRoom();
     }
-    return response;
+    if (VIDEOROOM_ERROR_ROOM_EXISTS.equals(response.getPluginErrorCode())) {
+      ChatsLogger.info("Reusing video room " + roomId + " left on the video server");
+      return roomId;
+    }
+    throw new VideoServerException(
+        "An error occurred when creating a videoroom room for the connection "
+            + connectionId
+            + " with plugin "
+            + videoHandleId
+            + " for the meeting "
+            + meetingId);
   }
 
   @Override

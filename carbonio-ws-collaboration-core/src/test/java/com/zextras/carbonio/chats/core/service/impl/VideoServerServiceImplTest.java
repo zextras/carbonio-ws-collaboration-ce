@@ -217,6 +217,64 @@ class VideoServerServiceImplTest {
   class StartMeetingTests {
 
     @Test
+    void startMeeting_testReusesRoomsLeftOnTheVideoServer() {
+      when(videoServerClient.sendVideoServerRequest(any()))
+          .thenReturn(
+              VideoServerResponse.create()
+                  .status("success")
+                  .data(VideoServerDataInfo.create().id(meeting1SessionId.toString())));
+      when(videoServerClient.sendConnectionVideoServerRequest(
+              eq(meeting1SessionId.toString()), any()))
+          .thenReturn(
+              VideoServerResponse.create()
+                  .status("success")
+                  .data(VideoServerDataInfo.create().id(meeting1AudioHandleId.toString())),
+              VideoServerResponse.create()
+                  .status("success")
+                  .data(VideoServerDataInfo.create().id(meeting1VideoHandleId.toString())));
+      when(videoServerClient.sendAudioBridgeRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1AudioHandleId.toString()), any()))
+          .thenReturn(
+              AudioBridgeResponse.create()
+                  .status("success")
+                  .pluginData(
+                      AudioBridgePluginData.create()
+                          .dataInfo(
+                              AudioBridgeDataInfo.create().audioBridge("event").errorCode("486"))));
+      when(videoServerClient.sendVideoRoomRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1VideoHandleId.toString()), any()))
+          .thenReturn(
+              VideoRoomResponse.create()
+                  .status("success")
+                  .pluginData(
+                      VideoRoomPluginData.create()
+                          .dataInfo(
+                              VideoRoomDataInfo.create().videoRoom("event").errorCode("427"))));
+
+      videoServerService.startMeeting(meeting1Id.toString());
+
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerClient).sendVideoServerRequest(any());
+      verify(videoServerClient, times(2))
+          .sendConnectionVideoServerRequest(eq(meeting1SessionId.toString()), any());
+      verify(videoServerClient)
+          .sendAudioBridgeRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1AudioHandleId.toString()), any());
+      verify(videoServerClient)
+          .sendVideoRoomRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1VideoHandleId.toString()), any());
+      verify(videoServerMeetingRepository)
+          .insert(
+              VideoServerMeeting.create()
+                  .meetingId(meeting1Id.toString())
+                  .connectionId(meeting1SessionId.toString())
+                  .audioHandleId(meeting1AudioHandleId.toString())
+                  .videoHandleId(meeting1VideoHandleId.toString())
+                  .audioRoomId("audio_" + meeting1Id)
+                  .videoRoomId("video_" + meeting1Id));
+    }
+
+    @Test
     @DisplayName("Start a new meeting on a room")
     void startMeeting_testOk() {
       VideoServerResponse sessionResponse =
