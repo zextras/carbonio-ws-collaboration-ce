@@ -142,8 +142,10 @@ public class StaleParticipantCleaner {
 
   private void stop(Meeting meeting) {
     try {
-      if (meetingRepository.runIfEmptyActive(
-          meeting.getId(), EMPTY_MEETING_GRACE, this::stopAsRoomMember)) {
+      if (meetingService.stopMeetingIfEmpty(
+          UserPrincipal.create(roomMember(meeting.getRoomId())),
+          UUID.fromString(meeting.getId()),
+          EMPTY_MEETING_GRACE)) {
         ChatsLogger.info(
             String.format("Stopped meeting '%s' left without participants", meeting.getId()));
       }
@@ -153,11 +155,6 @@ public class StaleParticipantCleaner {
               "Unable to stop meeting '%s' left without participants: %s",
               meeting.getId(), e.getMessage()));
     }
-  }
-
-  private void stopAsRoomMember(Meeting meeting) {
-    meetingService.stopMeeting(
-        UserPrincipal.create(roomMember(meeting.getRoomId())), UUID.fromString(meeting.getId()));
   }
 
   private String roomMember(String roomId) {

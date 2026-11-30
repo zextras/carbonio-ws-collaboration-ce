@@ -56,6 +56,7 @@ import com.zextras.carbonio.chats.model.MediaStreamSettingsDto.TypeEnum;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
 import jakarta.ws.rs.core.Response.Status;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -131,6 +132,7 @@ class ParticipantServiceImplTest {
   void init() {
     when(clock.instant()).thenReturn(Instant.parse("2022-01-01T11:00:00Z"));
     when(clock.getZone()).thenReturn(ZoneId.systemDefault());
+    when(participantRepository.insertIfMeetingActive(any())).thenReturn(true);
 
     user1Id = UUID.randomUUID();
     user1Queue1 = UUID.randomUUID();
@@ -219,6 +221,35 @@ class ParticipantServiceImplTest {
   class InsertPermanentMeetingParticipantTests {
 
     @Test
+    void insertMeetingParticipant_testRefusesAMeetingStoppedWhileJoining() {
+      UserPrincipal currentUser = UserPrincipal.create(user3Id).queueId(user3Queue1);
+      when(meetingService.getMeetingEntity(permanentMeetingId))
+          .thenReturn(Optional.of(permanentMeeting));
+      when(roomService.getRoom(roomId)).thenReturn(Optional.of(room));
+      when(participantRepository.insertIfMeetingActive(any())).thenReturn(false);
+      JoinSettingsDto joinSettings =
+          JoinSettingsDto.create().audioStreamEnabled(true).videoStreamEnabled(false);
+
+      ConflictException exception =
+          assertThrows(
+              ConflictException.class,
+              () ->
+                  participantService.insertMeetingParticipant(
+                      permanentMeetingId, joinSettings, currentUser));
+
+      assertEquals(
+          String.format("Conflict - Meeting '%s' is not active", permanentMeetingId),
+          exception.getMessage());
+      verify(eventDispatcher, times(1))
+          .sendToUserExchange(
+              List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
+              MeetingParticipantLeft.create()
+                  .meetingId(permanentMeetingId)
+                  .userId(user3Id)
+                  .reason(MeetingParticipantLeftReason.LEFT));
+    }
+
+    @Test
     @DisplayName("It inserts the current user as meeting participant")
     void insertMeetingParticipant_testOk() {
       UserPrincipal currentUser = UserPrincipal.create(user3Id).queueId(user3Queue1);
@@ -236,7 +267,7 @@ class ParticipantServiceImplTest {
       verify(participantRepository, times(1))
           .getById(permanentMeetingId.toString(), user3Id.toString());
       verify(participantRepository, times(1))
-          .insert(
+          .insertIfMeetingActive(
               Participant.create(permanentMeeting, user3Id.toString())
                   .queueId(user3Queue1.toString())
                   .createdAt(OffsetDateTime.now(clock)));
@@ -384,7 +415,7 @@ class ParticipantServiceImplTest {
       verify(participantRepository, times(1))
           .getById(scheduledMeetingId.toString(), user1Id.toString());
       verify(participantRepository, times(1))
-          .insert(
+          .insertIfMeetingActive(
               Participant.create(scheduledMeeting, user1Id.toString())
                   .queueId(user1Queue1.toString())
                   .createdAt(OffsetDateTime.now(clock)));
@@ -519,7 +550,8 @@ class ParticipantServiceImplTest {
                   .meetingId(meeting2Id)
                   .userId(user2Id)
                   .reason(MeetingParticipantLeftReason.LEFT));
-      verify(meetingService, times(1)).stopMeeting(UserPrincipal.create(user2Id), meeting2Id);
+      verify(meetingService, times(1))
+          .stopMeetingIfEmpty(UserPrincipal.create(user2Id), meeting2Id, Duration.ZERO);
       verifyNoMoreInteractions(
           meetingService,
           roomService,
@@ -844,7 +876,8 @@ class ParticipantServiceImplTest {
 
       assertThrows(
           VideoServerException.class,
-          () -> participantService.kickMeetingParticipant(permanentMeetingId, user4Id, currentUser));
+          () ->
+              participantService.kickMeetingParticipant(permanentMeetingId, user4Id, currentUser));
 
       verify(participantRepository, never()).remove(any());
       verifyNoInteractions(eventDispatcher);

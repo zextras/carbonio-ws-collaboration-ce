@@ -22,8 +22,10 @@ import io.ebean.Transaction;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Consumer;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 @ApiIntegrationTest
@@ -86,8 +88,8 @@ class MeetingRepositoryIT {
     List<String> ran = new ArrayList<>();
 
     assertTrue(
-        meetingRepository.runIfEmptyActive(stale.toString(), GRACE, m -> ran.add(m.getId())));
-    assertEquals(List.of(stale.toString()), ran);
+        meetingRepository.runIfEmptyActive(stale.toString(), GRACE, () -> ran.add("stopped")));
+    assertEquals(List.of("stopped"), ran);
   }
 
   @Test
@@ -100,7 +102,7 @@ class MeetingRepositoryIT {
     List<String> ran = new ArrayList<>();
 
     assertFalse(
-        meetingRepository.runIfEmptyActive(meetingId.toString(), GRACE, m -> ran.add(m.getId())));
+        meetingRepository.runIfEmptyActive(meetingId.toString(), GRACE, () -> ran.add("stopped")));
     assertTrue(ran.isEmpty());
   }
 
@@ -119,7 +121,7 @@ class MeetingRepositoryIT {
           .findOne();
 
       assertFalse(
-          meetingRepository.runIfEmptyActive(stale.toString(), GRACE, m -> ran.add(m.getId())));
+          meetingRepository.runIfEmptyActive(stale.toString(), GRACE, () -> ran.add("stopped")));
     }
     assertTrue(ran.isEmpty());
   }
@@ -128,9 +130,10 @@ class MeetingRepositoryIT {
   void runIfEmptyActive_rollsBackWhenTheActionFails() {
     UUID stale = meeting(true, "6 minutes");
     String meetingId = stale.toString();
-    Consumer<Meeting> failingStop =
-        m -> {
-          meetingRepository.update(m.active(false));
+    Runnable failingStop =
+        () -> {
+          meetingRepository.update(
+              meetingTestUtils.getMeetingById(stale).orElseThrow().active(false));
           throw new IllegalStateException("video server unreachable");
         };
 
@@ -138,5 +141,48 @@ class MeetingRepositoryIT {
         IllegalStateException.class,
         () -> meetingRepository.runIfEmptyActive(meetingId, GRACE, failingStop));
     assertTrue(meetingTestUtils.getMeetingById(stale).orElseThrow().getActive());
+  }
+
+  @Test
+  void runIfActive_runsTheActionOnlyForAnActiveMeeting() {
+    UUID active = meeting(true, "1 minute");
+    UUID stopped = meeting(false, "1 minute");
+
+    assertEquals(
+        Optional.of("stopped"), meetingRepository.runIfActive(active.toString(), () -> "stopped"));
+    assertEquals(
+        Optional.empty(), meetingRepository.runIfActive(stopped.toString(), () -> "stopped"));
+  }
+
+  @Test
+  void runIfActive_waitsForAStopInProgressAndSkipsTheMeetingItStopped() throws Exception {
+    UUID meetingId = meeting(true, "1 minute");
+
+    try (Transaction stop = database.createTransaction()) {
+      stopInTransaction(stop, meetingId);
+      CompletableFuture<Optional<String>> secondStop =
+          CompletableFuture.supplyAsync(
+              () -> meetingRepository.runIfActive(meetingId.toString(), () -> "stopped twice"));
+      Thread.sleep(300);
+      assertFalse(secondStop.isDone());
+
+      stop.commit();
+      assertEquals(Optional.empty(), secondStop.get(10, TimeUnit.SECONDS));
+    }
+  }
+
+  private void stopInTransaction(Transaction transaction, UUID meetingId) {
+    database
+        .find(Meeting.class)
+        .where()
+        .idEq(meetingId.toString())
+        .forUpdate()
+        .usingTransaction(transaction)
+        .findOne();
+    database.execute(
+        database
+            .sqlUpdate("UPDATE CHATS.MEETING SET ACTIVE = false WHERE ID = :id")
+            .setParameter("id", meetingId.toString()),
+        transaction);
   }
 }

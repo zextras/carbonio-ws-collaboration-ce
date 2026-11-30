@@ -30,13 +30,11 @@ import com.zextras.carbonio.chats.core.service.ParticipantService;
 import com.zextras.carbonio.chats.core.service.RoomService;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
 import java.time.Duration;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
@@ -195,21 +193,16 @@ class StaleParticipantCleanerTest {
     return Meeting.create().id(UUID.randomUUID().toString()).roomId(roomId);
   }
 
+  private static final Duration GRACE = Duration.ofMinutes(5);
+
   private void emptyActiveMeetings(Meeting... meetings) {
-    Duration grace = Duration.ofMinutes(5);
-    when(meetingRepository.getEmptyActive(grace)).thenReturn(List.of(meetings));
-    when(meetingRepository.runIfEmptyActive(any(), eq(grace), any()))
-        .thenAnswer(
-            invocation -> {
-              String meetingId = invocation.getArgument(0);
-              Consumer<Meeting> action = invocation.getArgument(2);
-              action.accept(
-                  Arrays.stream(meetings)
-                      .filter(m -> m.getId().equals(meetingId))
-                      .findFirst()
-                      .orElseThrow());
-              return true;
-            });
+    when(meetingRepository.getEmptyActive(GRACE)).thenReturn(List.of(meetings));
+    when(meetingService.stopMeetingIfEmpty(any(), any(), eq(GRACE))).thenReturn(true);
+  }
+
+  private void verifyStopped(String userId, Meeting meeting) {
+    verify(meetingService)
+        .stopMeetingIfEmpty(UserPrincipal.create(userId), UUID.fromString(meeting.getId()), GRACE);
   }
 
   private static Subscription member(String userId, boolean owner) {
@@ -225,9 +218,8 @@ class StaleParticipantCleanerTest {
 
     cleaner.run();
 
-    verify(meetingService).stopMeeting(UserPrincipal.create(owner), UUID.fromString(first.getId()));
-    verify(meetingService)
-        .stopMeeting(UserPrincipal.create(owner), UUID.fromString(second.getId()));
+    verifyStopped(owner, first);
+    verifyStopped(owner, second);
   }
 
   @Test
@@ -238,8 +230,7 @@ class StaleParticipantCleanerTest {
 
     cleaner.run();
 
-    verify(meetingService)
-        .stopMeeting(UserPrincipal.create(member), UUID.fromString(meeting.getId()));
+    verifyStopped(member, meeting);
   }
 
   @Test
@@ -251,7 +242,7 @@ class StaleParticipantCleanerTest {
     VideoServerException failure = new VideoServerException("unreachable");
     doThrow(failure)
         .when(meetingService)
-        .stopMeeting(UserPrincipal.create(owner), UUID.fromString(failing.getId()));
+        .stopMeetingIfEmpty(UserPrincipal.create(owner), UUID.fromString(failing.getId()), GRACE);
 
     String expected =
         String.format(
@@ -263,7 +254,7 @@ class StaleParticipantCleanerTest {
 
       logger.verify(() -> ChatsLogger.warn(expected));
     }
-    verify(meetingService).stopMeeting(UserPrincipal.create(owner), UUID.fromString(next.getId()));
+    verifyStopped(owner, next);
   }
 
   @Test

@@ -43,6 +43,7 @@ import com.zextras.carbonio.chats.model.SubscriptionUpdatesDto;
 import jakarta.annotation.Nullable;
 import jakarta.validation.constraints.NotNull;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -166,7 +167,17 @@ public class ParticipantServiceImpl implements ParticipantService {
           Participant.create(meeting, currentUser.getId())
               .queueId(currentUser.getQueueId().toString())
               .createdAt(OffsetDateTime.now(clock));
-      participantRepository.insert(participant);
+      if (!participantRepository.insertIfMeetingActive(participant)) {
+        eventDispatcher.sendToUserExchange(
+            room.getSubscriptions().stream().map(Subscription::getUserId).toList(),
+            MeetingParticipantLeft.create()
+                .meetingId(UUID.fromString(meeting.getId()))
+                .userId(currentUser.getUUID())
+                .reason(MeetingParticipantLeftReason.LEFT)
+                .type(EventType.MEETING_PARTICIPANT_LEFT)
+                .sentDate(OffsetDateTime.now()));
+        throw new ConflictException(String.format("Meeting '%s' is not active", meeting.getId()));
+      }
     }
     return JoinStatus.ACCEPTED;
   }
@@ -317,9 +328,10 @@ public class ParticipantServiceImpl implements ParticipantService {
             .type(EventType.MEETING_PARTICIPANT_LEFT)
             .sentDate(OffsetDateTime.now()));
     if (participantRepository.getByMeetingId(meeting.getId()).isEmpty()) {
-      meetingService.stopMeeting(
+      meetingService.stopMeetingIfEmpty(
           UserPrincipal.create(UUID.fromString(participant.getUserId())),
-          UUID.fromString(meeting.getId()));
+          UUID.fromString(meeting.getId()),
+          Duration.ZERO);
     }
     cleanupTemporaryMember(participant, room, subscriptions);
   }

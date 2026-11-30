@@ -16,7 +16,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
-import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 @Singleton
 public class EbeanMeetingRepository implements MeetingRepository {
@@ -67,15 +67,37 @@ public class EbeanMeetingRepository implements MeetingRepository {
     return emptyActive(startedFor).findList();
   }
 
-  // The row lock keeps concurrent instances from running the action on the same meeting.
+  // Skipping a locked meeting is safe: whoever holds the lock is stopping or joining it.
   @Override
-  public boolean runIfEmptyActive(String meetingId, Duration startedFor, Consumer<Meeting> action) {
+  public boolean runIfEmptyActive(String meetingId, Duration startedFor, Runnable action) {
     try (Transaction transaction = db.beginTransaction()) {
-      Optional<Meeting> meeting =
-          emptyActive(startedFor).idEq(meetingId).forUpdateSkipLocked().findOneOrEmpty();
-      meeting.ifPresent(action);
+      boolean found =
+          emptyActive(startedFor)
+              .idEq(meetingId)
+              .forUpdateSkipLocked()
+              .findOneOrEmpty()
+              .isPresent();
+      if (found) {
+        action.run();
+      }
       transaction.commit();
-      return meeting.isPresent();
+      return found;
+    }
+  }
+
+  @Override
+  public <T> Optional<T> runIfActive(String meetingId, Supplier<T> action) {
+    try (Transaction transaction = db.beginTransaction()) {
+      Optional<T> result =
+          db.find(Meeting.class)
+              .where()
+              .idEq(meetingId)
+              .eq("active", true)
+              .forUpdate()
+              .findOneOrEmpty()
+              .map(meeting -> action.get());
+      transaction.commit();
+      return result;
     }
   }
 

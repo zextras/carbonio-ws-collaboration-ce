@@ -6,11 +6,13 @@ package com.zextras.carbonio.chats.core.repository.impl;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import com.zextras.carbonio.chats.core.data.entity.Participant;
 import com.zextras.carbonio.chats.core.data.entity.ParticipantId;
 import com.zextras.carbonio.chats.core.data.model.StaleParticipant;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
 import io.ebean.Database;
+import io.ebean.Query;
 import io.ebean.Transaction;
 import java.time.Duration;
 import java.util.List;
@@ -95,6 +97,26 @@ public class EbeanParticipantRepository implements ParticipantRepository {
               .findList();
       transaction.commit();
       return participants;
+    }
+  }
+
+  // The share lock waits for a stop in progress, so a participant never lands in a stopped meeting.
+  @Override
+  public boolean insertIfMeetingActive(Participant participant) {
+    try (Transaction transaction = db.beginTransaction()) {
+      boolean active =
+          db.find(Meeting.class)
+              .where()
+              .idEq(participant.getMeeting().getId())
+              .eq("active", true)
+              .withLock(Query.LockType.SHARE)
+              .findOneOrEmpty()
+              .isPresent();
+      if (active) {
+        db.insert(participant);
+      }
+      transaction.commit();
+      return active;
     }
   }
 }
