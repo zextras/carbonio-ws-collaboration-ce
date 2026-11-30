@@ -121,18 +121,18 @@ class UserEventRoutingIT {
 
   @Test
   void aVideoServerHeartbeat_reachesTheHealthMonitorOfEveryInstance() {
-    dispatcher.sendVideoServerHeartbeat("vs-1", 1_700L);
+    dispatcher.sendVideoServerHeartbeat("vs-1");
 
-    verify(first.videoServerMonitor(), timeout(2000)).onHeartbeat("vs-1", 1_700L);
-    verify(second.videoServerMonitor(), timeout(2000)).onHeartbeat("vs-1", 1_700L);
+    verify(first.videoServerMonitor(), timeout(2000)).onHeartbeat("vs-1");
+    verify(second.videoServerMonitor(), timeout(2000)).onHeartbeat("vs-1");
   }
 
   @Test
   void aVideoServerShutdown_reachesTheHealthMonitorOfEveryInstance() {
-    dispatcher.sendVideoServerShutdown("vs-1", 1_700L);
+    dispatcher.sendVideoServerShutdown("vs-1");
 
-    verify(first.videoServerMonitor(), timeout(2000)).onShutdown("vs-1", 1_700L);
-    verify(second.videoServerMonitor(), timeout(2000)).onShutdown("vs-1", 1_700L);
+    verify(first.videoServerMonitor(), timeout(2000)).onShutdown("vs-1");
+    verify(second.videoServerMonitor(), timeout(2000)).onShutdown("vs-1");
   }
 
   @Test

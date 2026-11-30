@@ -33,8 +33,8 @@ public class VideoServerMonitor {
 
   private static final Duration HEARTBEAT_TIMEOUT = Duration.ofSeconds(60);
   private static final Duration CHECK_INTERVAL = Duration.ofSeconds(5);
-  // relays swap events by far less; an older event arriving later means the Janus clock went back
-  private static final Duration REORDER_WINDOW = Duration.ofSeconds(10);
+  // relays can swap events, so a heartbeat sent just before a shutdown may arrive after it
+  private static final Duration LATE_HEARTBEAT_WINDOW = Duration.ofSeconds(10);
 
   private final EventWebSocketSessions sessions;
   private final ObjectMapper objectMapper;
@@ -49,9 +49,9 @@ public class VideoServerMonitor {
     SHUT_DOWN
   }
 
-  private record VideoServer(State state, long sentAt, Instant seenAt) {
+  private record VideoServer(State state, Instant seenAt) {
     VideoServer silenced() {
-      return state == State.UP ? new VideoServer(State.SILENT, sentAt, seenAt) : this;
+      return state == State.UP ? new VideoServer(State.SILENT, seenAt) : this;
     }
   }
 
@@ -81,29 +81,27 @@ public class VideoServerMonitor {
         TimeUnit.MILLISECONDS);
   }
 
-  public void onHeartbeat(String emitter, long sentAt) {
-    track(emitter, sentAt, State.UP);
+  public void onHeartbeat(String emitter) {
+    track(emitter, State.UP);
   }
 
-  public void onShutdown(String emitter, long sentAt) {
-    track(emitter, sentAt, State.SHUT_DOWN);
+  public void onShutdown(String emitter) {
+    track(emitter, State.SHUT_DOWN);
   }
 
-  private synchronized void track(String emitter, long sentAt, State state) {
+  private synchronized void track(String emitter, State state) {
     // deliveries still queued when the connection dropped run after onBrokerLost
     if (state == State.UP && !brokerConnected) return;
     VideoServer last = videoServers.get(emitter);
-    if (last != null && isRelayedOutOfOrder(last, sentAt)) return;
+    if (state == State.UP && last != null && isJustShutDown(last)) return;
     if (last == null ? state == State.SHUT_DOWN : last.state() != state) log(emitter, state);
-    long latest = sentAt == 0 && last != null ? last.sentAt() : sentAt;
-    videoServers.put(emitter, new VideoServer(state, latest, clock.instant()));
+    videoServers.put(emitter, new VideoServer(state, clock.instant()));
     update();
   }
 
-  private boolean isRelayedOutOfOrder(VideoServer last, long sentAt) {
-    return sentAt > 0
-        && sentAt < last.sentAt()
-        && clock.instant().isBefore(last.seenAt().plus(REORDER_WINDOW));
+  private boolean isJustShutDown(VideoServer server) {
+    return server.state() == State.SHUT_DOWN
+        && clock.instant().isBefore(server.seenAt().plus(LATE_HEARTBEAT_WINDOW));
   }
 
   // heartbeats arrive through the broker, so the first one after it is back marks the server up

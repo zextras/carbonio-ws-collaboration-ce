@@ -7,7 +7,6 @@ package com.zextras.carbonio.chats.core.web.socket;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -162,23 +161,8 @@ class EventListenerTest {
     consumerCallback()
         .handle("tag", delivery(Map.of("videoserver", LongStringHelper.asLongString("vs-1"))));
 
-    verify(videoServerMonitor).onHeartbeat("vs-1", 0);
+    verify(videoServerMonitor).onHeartbeat("vs-1");
     verify(a1.getAsyncRemote(), never()).sendText(anyString());
-  }
-
-  @Test
-  void videoServerHeartbeatWithItsJanusTimestamp_reachesTheHealthMonitorWithIt() throws Exception {
-    consumerCallback()
-        .handle(
-            "tag",
-            delivery(
-                Map.of(
-                    "videoserver",
-                    LongStringHelper.asLongString("vs-1"),
-                    "videoserver-sent-at",
-                    1_700L)));
-
-    verify(videoServerMonitor).onHeartbeat("vs-1", 1_700L);
   }
 
   @Test
@@ -190,13 +174,11 @@ class EventListenerTest {
                 Map.of(
                     "videoserver",
                     LongStringHelper.asLongString("vs-1"),
-                    "videoserver-sent-at",
-                    1_700L,
                     "videoserver-shutdown",
                     true)));
 
-    verify(videoServerMonitor).onShutdown("vs-1", 1_700L);
-    verify(videoServerMonitor, never()).onHeartbeat(anyString(), anyLong());
+    verify(videoServerMonitor).onShutdown("vs-1");
+    verify(videoServerMonitor, never()).onHeartbeat(anyString());
   }
 
   @Test

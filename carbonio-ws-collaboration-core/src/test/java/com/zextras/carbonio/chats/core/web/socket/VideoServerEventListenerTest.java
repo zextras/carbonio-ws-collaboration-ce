@@ -159,23 +159,21 @@ class VideoServerEventListenerTest {
   }
 
   @Test
-  void heartbeat_isRelayedToEveryInstance_namingTheVideoServerAndWhenJanusSentIt()
-      throws Exception {
+  void heartbeat_isRelayedToEveryInstance_namingTheVideoServer() throws Exception {
     handleEvent(
         new VideoServerEvent()
             .type(256)
             .emitter("videoserver-1")
-            .timestamp(1_700L)
             .eventInfo(new EventInfo().status("update")));
 
-    verify(eventDispatcher).sendVideoServerHeartbeat("videoserver-1", 1_700L);
+    verify(eventDispatcher).sendVideoServerHeartbeat("videoserver-1");
   }
 
   @Test
   void heartbeatOfAVideoServerWithoutAName_isRelayedWithAnEmptyName() throws Exception {
     handleEvent(new VideoServerEvent().type(256));
 
-    verify(eventDispatcher).sendVideoServerHeartbeat("", 0L);
+    verify(eventDispatcher).sendVideoServerHeartbeat("");
   }
 
   @Test
@@ -184,11 +182,10 @@ class VideoServerEventListenerTest {
         new VideoServerEvent()
             .type(256)
             .emitter("videoserver-1")
-            .timestamp(1_700L)
             .eventInfo(new EventInfo().status("shutdown")));
 
-    verify(eventDispatcher).sendVideoServerShutdown("videoserver-1", 1_700L);
-    verify(eventDispatcher, never()).sendVideoServerHeartbeat(anyString(), anyLong());
+    verify(eventDispatcher).sendVideoServerShutdown("videoserver-1");
+    verify(eventDispatcher, never()).sendVideoServerHeartbeat(anyString());
   }
 
   @Test

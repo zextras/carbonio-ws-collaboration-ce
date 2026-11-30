@@ -206,11 +206,10 @@ public class VideoServerEventListener {
 
   private void relayStatus(VideoServerEvent event) {
     String emitter = Objects.requireNonNullElse(event.getEmitter(), "");
-    long sentAt = Objects.requireNonNullElse(event.getTimestamp(), 0L);
     String status = event.getEventInfo() == null ? null : event.getEventInfo().getStatus();
     switch (status) {
-      case SHUTDOWN -> eventDispatcher.sendVideoServerShutdown(emitter, sentAt);
-      case null, default -> eventDispatcher.sendVideoServerHeartbeat(emitter, sentAt);
+      case SHUTDOWN -> eventDispatcher.sendVideoServerShutdown(emitter);
+      case null, default -> eventDispatcher.sendVideoServerHeartbeat(emitter);
     }
   }
 

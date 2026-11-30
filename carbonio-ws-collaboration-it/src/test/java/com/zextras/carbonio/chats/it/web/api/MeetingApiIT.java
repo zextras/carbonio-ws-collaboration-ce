@@ -90,7 +90,7 @@ class MeetingApiIT {
 
   @org.junit.jupiter.api.BeforeEach
   void setupActiveSessions() {
-    videoServerMonitor.onHeartbeat("janus", 0);
+    videoServerMonitor.onHeartbeat("janus");
   }
 
   private static UUID user1Id;

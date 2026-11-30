@@ -95,7 +95,7 @@ class VideoServerMonitorTest {
 
   @Test
   void firstHeartbeat_allowsMeetingMedia_andBroadcastsRestored() {
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
 
     assertDoesNotThrow(() -> monitor.checkAvailability());
     assertEquals(List.of(RESTORED), broadcastTypes());
@@ -103,16 +103,16 @@ class VideoServerMonitorTest {
 
   @Test
   void furtherHeartbeats_broadcastNothingMore() {
-    monitor.onHeartbeat("janus", 0);
-    monitor.onHeartbeat("janus", 0);
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
+    monitor.onHeartbeat("janus");
+    monitor.onHeartbeat("janus");
 
     assertEquals(List.of(RESTORED), broadcastTypes());
   }
 
   @Test
   void heartbeatWithinTheLastMinute_keepsMeetingMediaAllowed() {
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
     elapse(Duration.ofSeconds(60));
 
     runHeartbeatCheck();
@@ -123,7 +123,7 @@ class VideoServerMonitorTest {
 
   @Test
   void noHeartbeatForOverAMinute_broadcastsDisconnected_andRefusesMeetingMedia() {
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
     elapse(Duration.ofSeconds(61));
 
     runHeartbeatCheck();
@@ -134,7 +134,7 @@ class VideoServerMonitorTest {
 
   @Test
   void staleHeartbeatCheckedAgain_broadcastsDisconnectedOnce() {
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
     elapse(Duration.ofSeconds(61));
 
     runHeartbeatCheck();
@@ -145,11 +145,11 @@ class VideoServerMonitorTest {
 
   @Test
   void heartbeatAfterItWentStale_allowsMeetingMediaAgain_andBroadcastsRestored() {
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
     elapse(Duration.ofSeconds(61));
     runHeartbeatCheck();
 
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
     runHeartbeatCheck();
 
     assertDoesNotThrow(() -> monitor.checkAvailability());
@@ -158,7 +158,7 @@ class VideoServerMonitorTest {
 
   @Test
   void brokerDown_broadcastsDisconnectedAtOnce_andRefusesMeetingMedia() {
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
 
     monitor.onBrokerLost();
 
@@ -176,13 +176,13 @@ class VideoServerMonitorTest {
 
   @Test
   void firstHeartbeatAfterTheBrokerCameBack_allowsMeetingMediaAgain_andBroadcastsRestored() {
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
     monitor.onBrokerLost();
 
     assertThrows(VideoServerException.class, () -> monitor.checkAvailability());
 
     monitor.onBrokerRecovered();
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
 
     assertDoesNotThrow(() -> monitor.checkAvailability());
     assertEquals(List.of(RESTORED, DISCONNECTED, RESTORED), broadcastTypes());
@@ -190,10 +190,10 @@ class VideoServerMonitorTest {
 
   @Test
   void heartbeatHandledAfterTheBrokerWasLost_isIgnored() {
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
     monitor.onBrokerLost();
 
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
 
     assertThrows(VideoServerException.class, () -> monitor.checkAvailability());
     assertEquals(List.of(RESTORED, DISCONNECTED), broadcastTypes());
@@ -201,7 +201,7 @@ class VideoServerMonitorTest {
 
   @Test
   void brokerBack_keepsMeetingMediaRefused_untilTheNextHeartbeat() {
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
     monitor.onBrokerLost();
 
     monitor.onBrokerRecovered();
@@ -212,17 +212,17 @@ class VideoServerMonitorTest {
 
   @Test
   void shutdownHandledAfterTheBrokerWasLost_isStillApplied() {
-    monitor.onHeartbeat("vs-1", 100);
+    monitor.onHeartbeat("vs-1");
     monitor.onBrokerLost();
 
-    monitor.onShutdown("vs-1", 200);
+    monitor.onShutdown("vs-1");
 
     assertTrue(monitor.isShutDown("vs-1"));
   }
 
   @Test
   void broadcastEvents_carryTheClockTimeAsSentDate() {
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
     monitor.onBrokerLost();
 
     broadcastEvents()
@@ -252,7 +252,7 @@ class VideoServerMonitorTest {
 
   @Test
   void sessionOpenedWhileMeetingMediaIsAllowed_isToldNothing() {
-    monitor.onHeartbeat("janus", 0);
+    monitor.onHeartbeat("janus");
 
     RemoteEndpoint.Async remote = openedSession();
 
@@ -261,10 +261,10 @@ class VideoServerMonitorTest {
 
   @Test
   void oneVideoServerStillSendingHeartbeats_keepsMeetingMediaAllowed() {
-    monitor.onHeartbeat("vs-1", 0);
-    monitor.onHeartbeat("vs-2", 0);
+    monitor.onHeartbeat("vs-1");
+    monitor.onHeartbeat("vs-2");
     elapse(Duration.ofSeconds(45));
-    monitor.onHeartbeat("vs-2", 0);
+    monitor.onHeartbeat("vs-2");
     elapse(Duration.ofSeconds(30));
     runHeartbeatCheck();
 
@@ -277,14 +277,14 @@ class VideoServerMonitorTest {
   void aVideoServerThatNeverNamedItself_isAvailableWhileAnyHeartbeatArrives() {
     assertFalse(monitor.isAvailable("vs-1"));
 
-    monitor.onHeartbeat("", 0);
+    monitor.onHeartbeat("");
 
     assertTrue(monitor.isAvailable("vs-1"));
   }
 
   @Test
   void brokerDown_makesEveryVideoServerUnavailable() {
-    monitor.onHeartbeat("vs-1", 0);
+    monitor.onHeartbeat("vs-1");
 
     monitor.onBrokerLost();
 
@@ -293,9 +293,9 @@ class VideoServerMonitorTest {
 
   @Test
   void shutdownOfTheOnlyVideoServer_refusesMeetingMediaAtOnce_andBroadcastsDisconnected() {
-    monitor.onHeartbeat("vs-1", 100);
+    monitor.onHeartbeat("vs-1");
 
-    monitor.onShutdown("vs-1", 200);
+    monitor.onShutdown("vs-1");
 
     assertFalse(monitor.isAvailable("vs-1"));
     assertThrows(VideoServerException.class, () -> monitor.checkAvailability());
@@ -303,65 +303,26 @@ class VideoServerMonitorTest {
   }
 
   @Test
-  void heartbeatAfterAShutdown_makesTheVideoServerAvailableAgain() {
-    monitor.onHeartbeat("vs-1", 100);
-    monitor.onShutdown("vs-1", 200);
+  void heartbeatTenSecondsAfterAShutdown_makesTheVideoServerAvailableAgain() {
+    monitor.onHeartbeat("vs-1");
+    monitor.onShutdown("vs-1");
+    elapse(Duration.ofSeconds(10));
 
-    monitor.onHeartbeat("vs-1", 300);
+    monitor.onHeartbeat("vs-1");
 
     assertTrue(monitor.isAvailable("vs-1"));
     assertEquals(List.of(RESTORED, DISCONNECTED, RESTORED), broadcastTypes());
   }
 
   @Test
-  void shutdownRelayedAfterANewerHeartbeat_isIgnored() {
-    monitor.onHeartbeat("vs-1", 300);
+  void heartbeatRelayedWithinTenSecondsOfAShutdown_isIgnored() {
+    monitor.onShutdown("vs-1");
+    elapse(Duration.ofSeconds(9));
 
-    monitor.onShutdown("vs-1", 200);
+    monitor.onHeartbeat("vs-1");
 
-    assertTrue(monitor.isAvailable("vs-1"));
-  }
-
-  @Test
-  void olderEventLongAfterTheLastOne_meansTheJanusClockWentBack_andIsApplied() {
-    monitor.onShutdown("vs-1", 300);
-    elapse(Duration.ofSeconds(15));
-
-    monitor.onHeartbeat("vs-1", 100);
-
-    assertTrue(monitor.isAvailable("vs-1"));
-    assertFalse(monitor.isShutDown("vs-1"));
-  }
-
-  @Test
-  void afterTheJanusClockWentBack_itsNewerEventsApply() {
-    monitor.onHeartbeat("vs-1", 300);
-    elapse(Duration.ofSeconds(15));
-    monitor.onHeartbeat("vs-1", 100);
-
-    monitor.onShutdown("vs-1", 150);
-
+    assertFalse(monitor.isAvailable("vs-1"));
     assertTrue(monitor.isShutDown("vs-1"));
-  }
-
-  @Test
-  void afterTheJanusClockWentBack_anEventRelayedOutOfOrderIsStillIgnored() {
-    monitor.onHeartbeat("vs-1", 300);
-    elapse(Duration.ofSeconds(15));
-    monitor.onShutdown("vs-1", 100);
-
-    monitor.onHeartbeat("vs-1", 50);
-
-    assertTrue(monitor.isShutDown("vs-1"));
-  }
-
-  @Test
-  void heartbeatRelayedWithoutATimestampByAnOlderInstance_isStillApplied() {
-    monitor.onShutdown("vs-1", 200);
-
-    monitor.onHeartbeat("vs-1", 0);
-
-    assertTrue(monitor.isAvailable("vs-1"));
   }
 
   @Test
@@ -372,19 +333,20 @@ class VideoServerMonitorTest {
 
   @Test
   void aShutDownVideoServer_isShutDown_untilItsNextHeartbeat() {
-    monitor.onHeartbeat("vs-1", 100);
-    monitor.onShutdown("vs-1", 200);
+    monitor.onHeartbeat("vs-1");
+    monitor.onShutdown("vs-1");
 
     assertTrue(monitor.isShutDown("vs-1"));
 
-    monitor.onHeartbeat("vs-1", 300);
+    elapse(Duration.ofSeconds(10));
+    monitor.onHeartbeat("vs-1");
 
     assertFalse(monitor.isShutDown("vs-1"));
   }
 
   @Test
   void aVideoServerSilentForOverAMinute_isNotShutDown() {
-    monitor.onHeartbeat("vs-1", 0);
+    monitor.onHeartbeat("vs-1");
     elapse(Duration.ofSeconds(61));
 
     runHeartbeatCheck();
@@ -394,16 +356,16 @@ class VideoServerMonitorTest {
 
   @Test
   void theVideoServer_isShutDown_withoutNamingIt() {
-    monitor.onHeartbeat("vs-1", 100);
+    monitor.onHeartbeat("vs-1");
     assertFalse(monitor.isShutDown());
 
-    monitor.onShutdown("vs-1", 200);
+    monitor.onShutdown("vs-1");
     assertTrue(monitor.isShutDown());
   }
 
   @Test
   void brokerDown_keepsAShutDownVideoServerShutDown_afterTheBrokerIsBack() {
-    monitor.onShutdown("vs-1", 200);
+    monitor.onShutdown("vs-1");
 
     monitor.onBrokerLost();
     monitor.onBrokerRecovered();
@@ -415,7 +377,7 @@ class VideoServerMonitorTest {
 
   @Test
   void brokerDown_doesNotShutDownAnUpVideoServer() {
-    monitor.onHeartbeat("vs-1", 100);
+    monitor.onHeartbeat("vs-1");
 
     monitor.onBrokerLost();
 
