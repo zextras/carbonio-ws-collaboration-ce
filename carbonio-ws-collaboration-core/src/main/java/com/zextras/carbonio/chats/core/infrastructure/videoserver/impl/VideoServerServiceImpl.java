@@ -23,6 +23,7 @@ import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.request.V
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.request.VideoServerPluginRequest;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.request.audiobridge.*;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.request.videoroom.*;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.PluginErrorResponse;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.VideoServerResponse;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.audiobridge.AudioBridgeResponse;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.videoroom.VideoRoomResponse;
@@ -40,6 +41,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 @Singleton
@@ -54,6 +56,8 @@ public class VideoServerServiceImpl implements VideoServerService {
   private static final String JANUS_SERVER_INFO = "server_info";
   private static final String JANUS_VIDEOROOM_PLUGIN = "janus.plugin.videoroom";
   private static final String JANUS_AUDIOBRIDGE_PLUGIN = "janus.plugin.audiobridge";
+  private static final long JANUS_ERROR_SESSION_NOT_FOUND = 458;
+  private static final long JANUS_ERROR_HANDLE_NOT_FOUND = 459;
 
   private static final String AUDIO_VIDEO_PATTERN_NAME_WITH_TIMESTAMP = "%s_%s_%s";
   private static final String DATE_TIME_DEFAULT_FORMAT = "yyyyMMdd'T'HHmmss";
@@ -235,18 +239,8 @@ public class VideoServerServiceImpl implements VideoServerService {
               videoServerMeeting
                   .getVideoServerSessions()
                   .forEach(session -> destroyParticipantSession(client, meetingId, session));
-              destroyAudioBridgeRoom(
-                  client,
-                  meetingId,
-                  videoServerMeeting.getConnectionId(),
-                  videoServerMeeting.getAudioHandleId(),
-                  videoServerMeeting.getAudioRoomId());
-              destroyVideoRoom(
-                  client,
-                  meetingId,
-                  videoServerMeeting.getConnectionId(),
-                  videoServerMeeting.getVideoHandleId(),
-                  videoServerMeeting.getVideoRoomId());
+              destroyAudioBridgeRoom(client, videoServerMeeting);
+              destroyVideoRoom(client, videoServerMeeting);
 
               destroyPluginHandle(
                   client,
@@ -289,53 +283,40 @@ public class VideoServerServiceImpl implements VideoServerService {
     }
   }
 
-  private void destroyVideoRoom(
-      VideoServerClient client,
-      String meetingId,
-      String connectionId,
-      String videoHandleId,
-      String videoRoomId) {
+  private void destroyVideoRoom(VideoServerClient client, VideoServerMeeting videoServerMeeting) {
     VideoRoomDestroyRequest destroyRequest =
         VideoRoomDestroyRequest.create()
             .request(VideoRoomDestroyRequest.DESTROY)
-            .room(videoRoomId)
+            .room(videoServerMeeting.getVideoRoomId())
             .permanent(false);
 
     VideoRoomResponse response =
-        sendVideoRoomPluginMessage(client, connectionId, videoHandleId, destroyRequest, null);
+        sendMeetingVideoRoomMessage(client, videoServerMeeting, destroyRequest);
     if (!VideoRoomResponse.DESTROYED.equals(response.getVideoRoom())) {
       ChatsLogger.debug(
-          "An error occurred when destroying the video room for the connection "
-              + connectionId
-              + " with plugin "
-              + videoHandleId
+          "An error occurred when destroying the video room "
+              + videoServerMeeting.getVideoRoomId()
               + " for the meeting "
-              + meetingId);
+              + videoServerMeeting.getMeetingId());
     }
   }
 
   private void destroyAudioBridgeRoom(
-      VideoServerClient client,
-      String meetingId,
-      String connectionId,
-      String audioHandleId,
-      String audioRoomId) {
+      VideoServerClient client, VideoServerMeeting videoServerMeeting) {
     AudioBridgeDestroyRequest destroyRequest =
         AudioBridgeDestroyRequest.create()
             .request(AudioBridgeDestroyRequest.DESTROY)
-            .room(audioRoomId)
+            .room(videoServerMeeting.getAudioRoomId())
             .permanent(false);
 
     AudioBridgeResponse response =
-        sendAudioBridgePluginMessage(client, connectionId, audioHandleId, destroyRequest, null);
+        sendMeetingAudioBridgeMessage(client, videoServerMeeting, destroyRequest);
     if (!AudioBridgeResponse.DESTROYED.equals(response.getAudioBridge())) {
       ChatsLogger.debug(
-          "An error occurred when destroying the audio bridge room for the connection "
-              + connectionId
-              + " with plugin "
-              + audioHandleId
+          "An error occurred when destroying the audio bridge room "
+              + videoServerMeeting.getAudioRoomId()
               + " for the meeting "
-              + meetingId);
+              + videoServerMeeting.getMeetingId());
     }
   }
 
@@ -653,11 +634,9 @@ public class VideoServerServiceImpl implements VideoServerService {
 
     muteAudioStream(
         clientFor(videoServerMeeting),
-        videoServerMeeting.getConnectionId(),
+        videoServerMeeting,
         videoServerSession.getConnectionId(),
         userId,
-        videoServerMeeting.getAudioHandleId(),
-        videoServerMeeting.getAudioRoomId(),
         enabled);
 
     videoServerSessionRepository.update(videoServerSession.audioStreamOn(enabled));
@@ -665,23 +644,19 @@ public class VideoServerServiceImpl implements VideoServerService {
 
   private void muteAudioStream(
       VideoServerClient client,
-      String meetingConnectionId,
+      VideoServerMeeting videoServerMeeting,
       String connectionId,
       String userId,
-      String meetingAudioHandleId,
-      String audioRoomId,
       boolean enabled) {
 
     AudioBridgeResponse audioBridgeResponse =
-        sendAudioBridgePluginMessage(
+        sendMeetingAudioBridgeMessage(
             client,
-            meetingConnectionId,
-            meetingAudioHandleId,
+            videoServerMeeting,
             AudioBridgeMuteRequest.create()
                 .request(enabled ? AudioBridgeMuteRequest.UNMUTE : AudioBridgeMuteRequest.MUTE)
-                .room(audioRoomId)
-                .id(userId),
-            null);
+                .room(videoServerMeeting.getAudioRoomId())
+                .id(userId));
 
     if (!AudioBridgeResponse.SUCCESS.equals(audioBridgeResponse.getAudioBridge())) {
       throw new VideoServerException(
@@ -1178,6 +1153,73 @@ public class VideoServerServiceImpl implements VideoServerService {
             .apiSecret(videoServerConfig.getApiSecret());
 
     return client.sendHandleVideoServerRequest(connectionId, handleId, request);
+  }
+
+  protected AudioBridgeResponse sendMeetingAudioBridgeMessage(
+      VideoServerClient client,
+      VideoServerMeeting videoServerMeeting,
+      VideoServerPluginRequest videoServerPluginRequest) {
+    AudioBridgeResponse response =
+        sendAudioBridgePluginMessage(
+            client,
+            videoServerMeeting.getConnectionId(),
+            videoServerMeeting.getAudioHandleId(),
+            videoServerPluginRequest,
+            null);
+    if (!isGone(response.getError())) {
+      return response;
+    }
+    return withTemporaryHandle(
+        client,
+        JANUS_AUDIOBRIDGE_PLUGIN,
+        String.format(MEETING_AUDIO_OPAQUE_ID_PATTERN, videoServerMeeting.getMeetingId()),
+        (connectionId, handleId) ->
+            sendAudioBridgePluginMessage(
+                client, connectionId, handleId, videoServerPluginRequest, null));
+  }
+
+  protected VideoRoomResponse sendMeetingVideoRoomMessage(
+      VideoServerClient client,
+      VideoServerMeeting videoServerMeeting,
+      VideoServerPluginRequest videoServerPluginRequest) {
+    VideoRoomResponse response =
+        sendVideoRoomPluginMessage(
+            client,
+            videoServerMeeting.getConnectionId(),
+            videoServerMeeting.getVideoHandleId(),
+            videoServerPluginRequest,
+            null);
+    if (!isGone(response.getError())) {
+      return response;
+    }
+    return withTemporaryHandle(
+        client,
+        JANUS_VIDEOROOM_PLUGIN,
+        String.format(MEETING_VIDEO_OPAQUE_ID_PATTERN, videoServerMeeting.getMeetingId()),
+        (connectionId, handleId) ->
+            sendVideoRoomPluginMessage(
+                client, connectionId, handleId, videoServerPluginRequest, null));
+  }
+
+  private static boolean isGone(@Nullable PluginErrorResponse error) {
+    return error != null
+        && (error.getCode() == JANUS_ERROR_SESSION_NOT_FOUND
+            || error.getCode() == JANUS_ERROR_HANDLE_NOT_FOUND);
+  }
+
+  // Rooms outlive the session that created them, so any session can still reach them.
+  private <T> T withTemporaryHandle(
+      VideoServerClient client,
+      String pluginName,
+      String opaqueId,
+      BiFunction<String, String, T> request) {
+    String connectionId = createMeetingConnection(client).getDataId();
+    try {
+      return request.apply(
+          connectionId, attachToPlugin(client, connectionId, pluginName, opaqueId).getDataId());
+    } finally {
+      destroyConnection(client, connectionId);
+    }
   }
 
   /**
