@@ -26,6 +26,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 
 @ApiIntegrationTest
@@ -163,8 +164,7 @@ class MeetingRepositoryIT {
       CompletableFuture<Optional<String>> secondStop =
           CompletableFuture.supplyAsync(
               () -> meetingRepository.runIfActive(meetingId.toString(), () -> "stopped twice"));
-      Thread.sleep(300);
-      assertFalse(secondStop.isDone());
+      assertThrows(TimeoutException.class, () -> secondStop.get(300, TimeUnit.MILLISECONDS));
 
       stop.commit();
       assertEquals(Optional.empty(), secondStop.get(10, TimeUnit.SECONDS));

@@ -6,6 +6,7 @@ package com.zextras.carbonio.chats.it.repository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -137,8 +139,7 @@ class ParticipantRepositoryIT {
       CompletableFuture<Boolean> join =
           CompletableFuture.supplyAsync(
               () -> participantRepository.insertIfMeetingActive(joining(meeting)));
-      Thread.sleep(300);
-      assertFalse(join.isDone());
+      assertThrows(TimeoutException.class, () -> join.get(300, TimeUnit.MILLISECONDS));
 
       stop.commit();
       assertFalse(join.get(10, TimeUnit.SECONDS));

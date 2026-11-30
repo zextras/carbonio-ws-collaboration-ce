@@ -175,7 +175,7 @@ public class ParticipantServiceImpl implements ParticipantService {
                 .userId(currentUser.getUUID())
                 .reason(MeetingParticipantLeftReason.LEFT)
                 .type(EventType.MEETING_PARTICIPANT_LEFT)
-                .sentDate(OffsetDateTime.now()));
+                .sentDate(OffsetDateTime.now(clock)));
         throw new ConflictException(String.format("Meeting '%s' is not active", meeting.getId()));
       }
     }
