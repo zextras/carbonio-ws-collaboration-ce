@@ -11,6 +11,7 @@ import com.zextras.carbonio.chats.core.repository.MeetingRepository;
 import io.ebean.Database;
 import io.ebean.ExpressionList;
 import io.ebean.annotation.Transactional;
+import io.ebean.annotation.TxType;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -73,9 +74,8 @@ public class EbeanMeetingRepository implements MeetingRepository {
   }
 
   @Override
-  @Transactional
-  public boolean withLockedEmptyActiveMeeting(
-      String meetingId, Duration minimumMeetingAge, Runnable action) {
+  @Transactional(type = TxType.MANDATORY)
+  public boolean tryLockEmptyActiveMeeting(String meetingId, Duration minimumMeetingAge) {
     if (db.find(Meeting.class)
         .where()
         .idEq(meetingId)
@@ -85,11 +85,17 @@ public class EbeanMeetingRepository implements MeetingRepository {
         .isEmpty()) {
       return false;
     }
-    if (!emptyActiveMeetings(minimumMeetingAge).idEq(meetingId).exists()) {
-      return false;
-    }
-    action.run();
-    return true;
+    return emptyActiveMeetings(minimumMeetingAge).idEq(meetingId).exists();
+  }
+
+  @Override
+  @Transactional(type = TxType.MANDATORY)
+  public boolean lockActiveMeetingForJoin(String meetingId) {
+    return db.sqlQuery(
+            "SELECT ID FROM CHATS.MEETING WHERE ID = :meetingId AND ACTIVE FOR KEY SHARE")
+        .setParameter("meetingId", meetingId)
+        .findOneOrEmpty()
+        .isPresent();
   }
 
   private ExpressionList<Meeting> emptyActiveMeetings(Duration minimumMeetingAge) {

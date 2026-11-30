@@ -30,6 +30,7 @@ import com.zextras.carbonio.chats.core.exception.NotFoundException;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
+import com.zextras.carbonio.chats.core.repository.MeetingRepository;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
 import com.zextras.carbonio.chats.core.service.*;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
@@ -40,6 +41,7 @@ import com.zextras.carbonio.chats.model.MediaQualityRequestDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
 import com.zextras.carbonio.chats.model.SubscriptionUpdatesDto;
+import io.ebean.annotation.Transactional;
 import jakarta.annotation.Nullable;
 import jakarta.validation.constraints.NotNull;
 import java.time.Clock;
@@ -53,6 +55,7 @@ import java.util.UUID;
 public class ParticipantServiceImpl implements ParticipantService {
 
   private final MeetingService meetingService;
+  private final MeetingRepository meetingRepository;
   private final RoomService roomService;
   private final MembersService membersService;
   private final ParticipantRepository participantRepository;
@@ -63,6 +66,7 @@ public class ParticipantServiceImpl implements ParticipantService {
   @Inject
   public ParticipantServiceImpl(
       MeetingService meetingService,
+      MeetingRepository meetingRepository,
       RoomService roomService,
       MembersService membersService,
       ParticipantRepository participantRepository,
@@ -70,6 +74,7 @@ public class ParticipantServiceImpl implements ParticipantService {
       EventDispatcher eventDispatcher,
       Clock clock) {
     this.meetingService = meetingService;
+    this.meetingRepository = meetingRepository;
     this.roomService = roomService;
     this.membersService = membersService;
     this.participantRepository = participantRepository;
@@ -110,7 +115,7 @@ public class ParticipantServiceImpl implements ParticipantService {
             () -> new NotFoundException(String.format("Room '%s' not found", meeting.getRoomId())));
   }
 
-  // Handles logic when the user is already a participant
+  @Transactional
   protected JoinStatus handleExistingParticipant(
       Meeting meeting,
       UserPrincipal currentUser,
@@ -120,18 +125,15 @@ public class ParticipantServiceImpl implements ParticipantService {
     if (participant.getQueueId().equals(currentUser.getQueueId().toString())) {
       throw new ConflictException("User is already inserted into the meeting");
     }
-    joinActiveMeeting(
-        meeting.getId(),
-        () -> {
-          destroyMeetingParticipantClashed(meeting, participant, currentUser, room);
-          addMeetingParticipant(meeting, joinSettingsDto, currentUser, room);
-          participantRepository.update(
-              participant
-                  .audioStreamOn(false)
-                  .videoStreamOn(false)
-                  .screenStreamOn(false)
-                  .queueId(currentUser.getQueueId().toString()));
-        });
+    lockMeetingForJoin(meeting.getId());
+    destroyMeetingParticipantClashed(meeting, participant, currentUser, room);
+    addMeetingParticipant(meeting, joinSettingsDto, currentUser, room);
+    participantRepository.update(
+        participant
+            .audioStreamOn(false)
+            .videoStreamOn(false)
+            .screenStreamOn(false)
+            .queueId(currentUser.getQueueId().toString()));
     return JoinStatus.ACCEPTED;
   }
 
@@ -162,25 +164,23 @@ public class ParticipantServiceImpl implements ParticipantService {
   }
 
   @NotNull
+  @Transactional
   protected JoinStatus joinMeetingParticipant(
       Meeting meeting, UserPrincipal currentUser, Room room, JoinSettingsDto joinSettingsDto) {
-    joinActiveMeeting(
-        meeting.getId(),
-        () -> {
-          if (participantRepository.getById(meeting.getId(), currentUser.getId()).isEmpty()) {
-            addMeetingParticipant(meeting, joinSettingsDto, currentUser, room);
-            Participant participant =
-                Participant.create(meeting, currentUser.getId())
-                    .queueId(currentUser.getQueueId().toString())
-                    .createdAt(OffsetDateTime.now(clock));
-            participantRepository.insert(participant);
-          }
-        });
+    lockMeetingForJoin(meeting.getId());
+    if (participantRepository.getById(meeting.getId(), currentUser.getId()).isEmpty()) {
+      addMeetingParticipant(meeting, joinSettingsDto, currentUser, room);
+      Participant participant =
+          Participant.create(meeting, currentUser.getId())
+              .queueId(currentUser.getQueueId().toString())
+              .createdAt(OffsetDateTime.now(clock));
+      participantRepository.insert(participant);
+    }
     return JoinStatus.ACCEPTED;
   }
 
-  private void joinActiveMeeting(String meetingId, Runnable join) {
-    if (!participantRepository.withActiveMeetingJoinLock(meetingId, join)) {
+  private void lockMeetingForJoin(String meetingId) {
+    if (!meetingRepository.lockActiveMeetingForJoin(meetingId)) {
       throw new ConflictException(String.format("Meeting '%s' is not active", meetingId));
     }
   }

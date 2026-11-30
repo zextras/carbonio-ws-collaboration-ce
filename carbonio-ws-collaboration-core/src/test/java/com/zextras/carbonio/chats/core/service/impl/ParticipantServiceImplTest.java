@@ -12,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -45,6 +44,7 @@ import com.zextras.carbonio.chats.core.exception.NotFoundException;
 import com.zextras.carbonio.chats.core.exception.VideoServerException;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
+import com.zextras.carbonio.chats.core.repository.MeetingRepository;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
 import com.zextras.carbonio.chats.core.service.*;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
@@ -55,6 +55,7 @@ import com.zextras.carbonio.chats.model.MediaQualityRequestDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto.TypeEnum;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
+import io.ebean.test.ForTests;
 import jakarta.ws.rs.core.Response.Status;
 import java.time.Clock;
 import java.time.Duration;
@@ -64,6 +65,8 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -75,6 +78,7 @@ class ParticipantServiceImplTest {
 
   private final ParticipantService participantService;
   private final MeetingService meetingService;
+  private final MeetingRepository meetingRepository;
   private final RoomService roomService;
   private final MembersService membersService;
   private final ParticipantRepository participantRepository;
@@ -84,6 +88,7 @@ class ParticipantServiceImplTest {
 
   public ParticipantServiceImplTest() {
     this.meetingService = mock(MeetingService.class);
+    this.meetingRepository = mock(MeetingRepository.class);
     this.roomService = mock(RoomService.class);
     this.membersService = mock(MembersService.class);
     this.participantRepository = mock(ParticipantRepository.class);
@@ -93,6 +98,7 @@ class ParticipantServiceImplTest {
     this.participantService =
         new ParticipantServiceImpl(
             meetingService,
+            meetingRepository,
             roomService,
             membersService,
             participantRepository,
@@ -129,14 +135,19 @@ class ParticipantServiceImplTest {
   private UUID scheduledMeetingId;
   private Meeting scheduledMeeting;
 
+  @BeforeAll
+  static void disableTransactions() {
+    ForTests.enableTransactional(false);
+  }
+
+  @AfterAll
+  static void enableTransactions() {
+    ForTests.enableTransactional(true);
+  }
+
   @BeforeEach
   void init() {
-    when(participantRepository.withActiveMeetingJoinLock(any(), any()))
-        .thenAnswer(
-            invocation -> {
-              invocation.<Runnable>getArgument(1).run();
-              return true;
-            });
+    when(meetingRepository.lockActiveMeetingForJoin(any())).thenReturn(true);
     when(clock.instant()).thenReturn(Instant.parse("2022-01-01T11:00:00Z"));
     when(clock.getZone()).thenReturn(ZoneId.systemDefault());
 
@@ -232,9 +243,8 @@ class ParticipantServiceImplTest {
       when(meetingService.getMeetingEntity(permanentMeetingId))
           .thenReturn(Optional.of(permanentMeeting));
       when(roomService.getRoom(roomId)).thenReturn(Optional.of(room));
-      doReturn(false)
-          .when(participantRepository)
-          .withActiveMeetingJoinLock(eq(permanentMeetingId.toString()), any());
+      when(meetingRepository.lockActiveMeetingForJoin(permanentMeetingId.toString()))
+          .thenReturn(false);
 
       assertThrows(
           ConflictException.class,
@@ -278,8 +288,6 @@ class ParticipantServiceImplTest {
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
               MeetingParticipantJoined.create().meetingId(permanentMeetingId).userId(user3Id));
-      verify(participantRepository)
-          .withActiveMeetingJoinLock(eq(permanentMeetingId.toString()), any());
       verifyNoMoreInteractions(
           meetingService, roomService, participantRepository, videoServerService, eventDispatcher);
     }
@@ -329,8 +337,6 @@ class ParticipantServiceImplTest {
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
               MeetingParticipantJoined.create().meetingId(permanentMeetingId).userId(user2Id));
-      verify(participantRepository)
-          .withActiveMeetingJoinLock(eq(permanentMeetingId.toString()), any());
       verifyNoMoreInteractions(
           meetingService, roomService, participantRepository, videoServerService, eventDispatcher);
     }
@@ -412,8 +418,6 @@ class ParticipantServiceImplTest {
       assertEquals(JoinStatus.ACCEPTED, meetingJoinStatus);
       verify(meetingService, times(1)).getMeetingEntity(scheduledMeetingId);
       verify(roomService, times(1)).getRoom(scheduledRoomId);
-      verify(participantRepository)
-          .withActiveMeetingJoinLock(eq(scheduledMeetingId.toString()), any());
       verify(participantRepository, times(1))
           .getById(scheduledMeetingId.toString(), user1Id.toString());
       verify(participantRepository, times(1))
@@ -480,8 +484,6 @@ class ParticipantServiceImplTest {
       verify(videoServerService, times(1))
           .addMeetingParticipant(
               user1Id.toString(), newQueue.toString(), scheduledMeetingId.toString(), false, true);
-      verify(participantRepository)
-          .withActiveMeetingJoinLock(eq(scheduledMeetingId.toString()), any());
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
               List.of(user1Id.toString()),

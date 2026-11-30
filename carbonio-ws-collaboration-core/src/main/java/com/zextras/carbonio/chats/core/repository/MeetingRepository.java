@@ -25,6 +25,7 @@ public interface MeetingRepository {
 
   List<Meeting> findEmptyActiveMeetings(Duration minimumMeetingAge);
 
-  boolean withLockedEmptyActiveMeeting(
-      String meetingId, Duration minimumMeetingAge, Runnable action);
+  boolean tryLockEmptyActiveMeeting(String meetingId, Duration minimumMeetingAge);
+
+  boolean lockActiveMeetingForJoin(String meetingId);
 }

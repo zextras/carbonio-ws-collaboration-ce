@@ -91,17 +91,4 @@ public class EbeanParticipantRepository implements ParticipantRepository {
                 new StaleParticipant(row.getString(1), row.getString(2), row.getString(3)))
         .findList();
   }
-
-  @Override
-  @Transactional
-  public boolean withActiveMeetingJoinLock(String meetingId, Runnable join) {
-    if (db.sqlQuery("SELECT ID FROM CHATS.MEETING WHERE ID = :meetingId AND ACTIVE FOR KEY SHARE")
-        .setParameter("meetingId", meetingId)
-        .findOneOrEmpty()
-        .isEmpty()) {
-      return false;
-    }
-    join.run();
-    return true;
-  }
 }

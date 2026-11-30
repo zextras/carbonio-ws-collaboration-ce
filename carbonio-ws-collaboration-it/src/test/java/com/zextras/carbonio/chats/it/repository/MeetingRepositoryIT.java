@@ -20,12 +20,16 @@ import com.zextras.carbonio.chats.core.data.entity.Subscription;
 import com.zextras.carbonio.chats.core.data.type.JoinStatus;
 import com.zextras.carbonio.chats.core.data.type.MeetingType;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
+import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
+import com.zextras.carbonio.chats.core.mapper.MeetingMapper;
 import com.zextras.carbonio.chats.core.repository.MeetingRepository;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
 import com.zextras.carbonio.chats.core.service.MeetingService;
 import com.zextras.carbonio.chats.core.service.MembersService;
+import com.zextras.carbonio.chats.core.service.ParticipantService;
 import com.zextras.carbonio.chats.core.service.RoomService;
+import com.zextras.carbonio.chats.core.service.impl.MeetingServiceImpl;
 import com.zextras.carbonio.chats.core.service.impl.ParticipantServiceImpl;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
 import com.zextras.carbonio.chats.it.annotations.ApiIntegrationTest;
@@ -36,9 +40,9 @@ import com.zextras.carbonio.chats.model.JoinSettingsDto;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
 import io.ebean.Database;
 import io.ebean.Transaction;
+import jakarta.persistence.PersistenceException;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -104,35 +108,40 @@ class MeetingRepositoryIT {
   }
 
   @Test
-  void withLockedEmptyActiveMeeting_runsTheActionForAnEmptyActiveMeeting() {
+  void tryLockEmptyActiveMeeting_locksAnEligibleMeeting() {
     UUID stale = meeting(true, "6 minutes");
-    List<String> ran = new ArrayList<>();
 
     assertTrue(
-        meetingRepository.withLockedEmptyActiveMeeting(
-            stale.toString(), GRACE, () -> ran.add("stopped")));
-    assertEquals(List.of("stopped"), ran);
+        database.executeCall(
+            () -> meetingRepository.tryLockEmptyActiveMeeting(stale.toString(), GRACE)));
   }
 
   @Test
-  void withLockedEmptyActiveMeeting_skipsAMeetingThatGotAParticipant() {
+  void meetingLocksRequireAnExistingTransaction() {
+    String meetingId = meeting(true, "6 minutes").toString();
+
+    assertThrows(
+        PersistenceException.class,
+        () -> meetingRepository.tryLockEmptyActiveMeeting(meetingId, GRACE));
+    assertThrows(
+        PersistenceException.class, () -> meetingRepository.lockActiveMeetingForJoin(meetingId));
+  }
+
+  @Test
+  void tryLockEmptyActiveMeeting_skipsAMeetingThatGotAParticipant() {
     UUID meetingId =
         meeting(
             true,
             "6 minutes",
             ParticipantBuilder.create(UUID.randomUUID(), UUID.randomUUID().toString()));
-    List<String> ran = new ArrayList<>();
-
     assertFalse(
-        meetingRepository.withLockedEmptyActiveMeeting(
-            meetingId.toString(), GRACE, () -> ran.add("stopped")));
-    assertTrue(ran.isEmpty());
+        database.executeCall(
+            () -> meetingRepository.tryLockEmptyActiveMeeting(meetingId.toString(), GRACE)));
   }
 
   @Test
-  void withLockedEmptyActiveMeeting_skipsAMeetingLockedByAnotherTransaction() {
+  void tryLockEmptyActiveMeeting_skipsAMeetingLockedByAnotherTransaction() {
     UUID stale = meeting(true, "6 minutes");
-    List<String> ran = new ArrayList<>();
 
     try (Transaction other = database.createTransaction()) {
       database
@@ -144,10 +153,9 @@ class MeetingRepositoryIT {
           .findOne();
 
       assertFalse(
-          meetingRepository.withLockedEmptyActiveMeeting(
-              stale.toString(), GRACE, () -> ran.add("stopped")));
+          database.executeCall(
+              () -> meetingRepository.tryLockEmptyActiveMeeting(stale.toString(), GRACE)));
     }
-    assertTrue(ran.isEmpty());
   }
 
   @Test
@@ -165,15 +173,15 @@ class MeetingRepositoryIT {
                 Room.create().subscriptions(List.of(Subscription.create().userId(user.getId())))));
     doAnswer(
             invocation -> {
-              boolean cleanupRan =
+              boolean cleanupLockedMeeting =
                   CompletableFuture.supplyAsync(
                           () ->
-                              meetingRepository.withLockedEmptyActiveMeeting(
-                                  meetingId.toString(),
-                                  GRACE,
-                                  () -> meetingRepository.update(meeting.active(false))))
+                              database.executeCall(
+                                  () ->
+                                      meetingRepository.tryLockEmptyActiveMeeting(
+                                          meetingId.toString(), GRACE)))
                       .get(5, TimeUnit.SECONDS);
-              assertFalse(cleanupRan);
+              assertFalse(cleanupLockedMeeting);
               return null;
             })
         .when(videoServer)
@@ -181,6 +189,7 @@ class MeetingRepositoryIT {
     ParticipantServiceImpl participantService =
         new ParticipantServiceImpl(
             meetingService,
+            meetingRepository,
             roomService,
             mock(MembersService.class),
             participantRepository,
@@ -198,19 +207,34 @@ class MeetingRepositoryIT {
   }
 
   @Test
-  void withLockedEmptyActiveMeeting_rollsBackWhenTheActionFails() {
-    UUID stale = meeting(true, "6 minutes");
-    String meetingId = stale.toString();
-    Runnable failingStop =
-        () -> {
-          meetingRepository.update(
-              meetingTestUtils.getMeetingById(stale).orElseThrow().active(false));
-          throw new IllegalStateException("video server unreachable");
-        };
+  void stopMeetingIfEmpty_rollsBackWhenVideoServerTeardownFails() {
+    UUID meetingId = meeting(true, "6 minutes");
+    VideoServerService videoServer = mock(VideoServerService.class);
+    doAnswer(
+            invocation -> {
+              meetingRepository.update(
+                  meetingTestUtils.getMeetingById(meetingId).orElseThrow().active(false));
+              throw new IllegalStateException("video server unreachable");
+            })
+        .when(videoServer)
+        .stopMeeting(meetingId.toString());
+    MeetingService meetingService =
+        new MeetingServiceImpl(
+            meetingRepository,
+            mock(MeetingMapper.class),
+            mock(RoomService.class),
+            mock(MembersService.class),
+            mock(ParticipantService.class),
+            videoServer,
+            mock(EventDispatcher.class),
+            Clock.systemUTC(),
+            mock(MessageDispatcher.class));
 
     assertThrows(
         IllegalStateException.class,
-        () -> meetingRepository.withLockedEmptyActiveMeeting(meetingId, GRACE, failingStop));
-    assertTrue(meetingTestUtils.getMeetingById(stale).orElseThrow().getActive());
+        () ->
+            meetingService.stopMeetingIfEmpty(
+                UserPrincipal.create(UUID.randomUUID()), meetingId, GRACE));
+    assertTrue(meetingTestUtils.getMeetingById(meetingId).orElseThrow().getActive());
   }
 }

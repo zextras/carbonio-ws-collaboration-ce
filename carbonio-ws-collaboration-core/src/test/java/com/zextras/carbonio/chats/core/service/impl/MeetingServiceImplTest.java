@@ -43,6 +43,7 @@ import com.zextras.carbonio.chats.model.MemberDto;
 import com.zextras.carbonio.chats.model.ParticipantDto;
 import com.zextras.carbonio.chats.model.RoomDto;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
+import io.ebean.test.ForTests;
 import jakarta.ws.rs.core.Response.Status;
 import java.time.Clock;
 import java.time.Duration;
@@ -594,17 +595,14 @@ class MeetingServiceImplTest {
                       .type(RoomTypeDto.GROUP)
                       .subscriptions(
                           List.of(Subscription.create().userId(user1Id.toString()).owner(true)))));
-      when(meetingRepository.withLockedEmptyActiveMeeting(
-              eq(meetingId.toString()), eq(Duration.ZERO), any(Runnable.class)))
-          .thenAnswer(
-              invocation -> {
-                invocation.<Runnable>getArgument(2).run();
-                return true;
-              });
+      when(meetingRepository.tryLockEmptyActiveMeeting(meetingId.toString(), Duration.ZERO))
+          .thenReturn(true);
 
-      assertTrue(
-          meetingService.stopMeetingIfEmpty(
-              UserPrincipal.create(user1Id), meetingId, Duration.ZERO));
+      ForTests.noTransactional(
+          () ->
+              assertTrue(
+                  meetingService.stopMeetingIfEmpty(
+                      UserPrincipal.create(user1Id), meetingId, Duration.ZERO)));
 
       verify(videoServerService).stopMeeting(meetingId.toString());
       verify(participantService).clear(meetingId);
@@ -617,12 +615,13 @@ class MeetingServiceImplTest {
     void stopMeetingIfEmpty_testDoesNothingWhenTheMeetingIsNotEmpty() {
       UUID meetingId = UUID.randomUUID();
 
-      assertFalse(
-          meetingService.stopMeetingIfEmpty(
-              UserPrincipal.create(user1Id), meetingId, Duration.ZERO));
+      ForTests.noTransactional(
+          () ->
+              assertFalse(
+                  meetingService.stopMeetingIfEmpty(
+                      UserPrincipal.create(user1Id), meetingId, Duration.ZERO)));
 
-      verify(meetingRepository)
-          .withLockedEmptyActiveMeeting(eq(meetingId.toString()), eq(Duration.ZERO), any());
+      verify(meetingRepository).tryLockEmptyActiveMeeting(meetingId.toString(), Duration.ZERO);
       verifyNoInteractions(videoServerService, participantService, eventDispatcher);
     }
 
