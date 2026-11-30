@@ -10,7 +10,7 @@ import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import com.zextras.carbonio.chats.core.repository.MeetingRepository;
 import io.ebean.Database;
 import io.ebean.ExpressionList;
-import io.ebean.Transaction;
+import io.ebean.annotation.Transactional;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -19,8 +19,6 @@ import java.util.Optional;
 
 @Singleton
 public class EbeanMeetingRepository implements MeetingRepository {
-
-  private static final String PARTICIPANTS = "participants";
 
   private final Database db;
 
@@ -31,17 +29,25 @@ public class EbeanMeetingRepository implements MeetingRepository {
 
   @Override
   public Optional<Meeting> getById(String meetingId) {
-    return db.find(Meeting.class).fetch(PARTICIPANTS).where().eq("id", meetingId).findOneOrEmpty();
+    return db.find(Meeting.class)
+        .fetch("participants")
+        .where()
+        .eq("id", meetingId)
+        .findOneOrEmpty();
   }
 
   @Override
   public List<Meeting> getByRoomsIds(List<String> roomsIds) {
-    return db.find(Meeting.class).fetch(PARTICIPANTS).where().in("roomId", roomsIds).findList();
+    return db.find(Meeting.class).fetch("participants").where().in("roomId", roomsIds).findList();
   }
 
   @Override
   public Optional<Meeting> getByRoomId(String roomId) {
-    return db.find(Meeting.class).fetch(PARTICIPANTS).where().eq("roomId", roomId).findOneOrEmpty();
+    return db.find(Meeting.class)
+        .fetch("participants")
+        .where()
+        .eq("roomId", roomId)
+        .findOneOrEmpty();
   }
 
   @Override
@@ -68,27 +74,21 @@ public class EbeanMeetingRepository implements MeetingRepository {
 
   // Skipping a locked meeting is safe: whoever holds the lock is already stopping it.
   @Override
+  @Transactional
   public boolean runIfEmptyActive(String meetingId, Duration startedFor, Runnable action) {
-    try (Transaction transaction = db.beginTransaction()) {
-      boolean found =
-          emptyActive(startedFor)
-              .idEq(meetingId)
-              .forUpdateSkipLocked()
-              .findOneOrEmpty()
-              .isPresent();
-      if (found) {
-        action.run();
-      }
-      transaction.commit();
-      return found;
+    boolean found =
+        emptyActive(startedFor).idEq(meetingId).forUpdateSkipLocked().findOneOrEmpty().isPresent();
+    if (found) {
+      action.run();
     }
+    return found;
   }
 
   private ExpressionList<Meeting> emptyActive(Duration startedFor) {
     return db.find(Meeting.class)
         .where()
         .eq("active", true)
-        .isEmpty(PARTICIPANTS)
+        .isEmpty("participants")
         .or()
         .isNull("startedAt")
         .lt("startedAt", OffsetDateTime.now(ZoneOffset.UTC).minus(startedFor))

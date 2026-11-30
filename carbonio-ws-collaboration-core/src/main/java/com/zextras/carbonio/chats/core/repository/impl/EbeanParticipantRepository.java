@@ -11,7 +11,7 @@ import com.zextras.carbonio.chats.core.data.entity.ParticipantId;
 import com.zextras.carbonio.chats.core.data.model.StaleParticipant;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
 import io.ebean.Database;
-import io.ebean.Transaction;
+import io.ebean.annotation.Transactional;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -80,21 +80,16 @@ public class EbeanParticipantRepository implements ParticipantRepository {
 
   // Refreshing the claimed rows keeps concurrent instances from claiming them too.
   @Override
+  @Transactional
   public List<StaleParticipant> claimStale(Duration staleAfter) {
-    try (Transaction transaction = db.beginTransaction()) {
-      List<StaleParticipant> participants =
-          db.sqlQuery(
-                  "UPDATE CHATS.PARTICIPANT SET UPDATED_AT = now()"
-                      + " WHERE UPDATED_AT < now() - :seconds * interval '1 second'"
-                      + " RETURNING MEETING_ID, USER_ID, QUEUE_ID")
-              .setParameter("seconds", staleAfter.toSeconds())
-              .usingTransaction(transaction)
-              .mapTo(
-                  (row, rowNumber) ->
-                      new StaleParticipant(row.getString(1), row.getString(2), row.getString(3)))
-              .findList();
-      transaction.commit();
-      return participants;
-    }
+    return db.sqlQuery(
+            "UPDATE CHATS.PARTICIPANT SET UPDATED_AT = now()"
+                + " WHERE UPDATED_AT < now() - :seconds * interval '1 second'"
+                + " RETURNING MEETING_ID, USER_ID, QUEUE_ID")
+        .setParameter("seconds", staleAfter.toSeconds())
+        .mapTo(
+            (row, rowNumber) ->
+                new StaleParticipant(row.getString(1), row.getString(2), row.getString(3)))
+        .findList();
   }
 }
