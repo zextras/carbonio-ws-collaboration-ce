@@ -129,17 +129,6 @@ public class VideoServerMonitor {
     return available && (server == null || server.state() == State.UP);
   }
 
-  // down: shut down, or no heartbeat for 60 s, so it may still be running
-  public synchronized boolean isDown() {
-    return !videoServers.isEmpty()
-        && videoServers.values().stream().noneMatch(server -> server.state() == State.UP);
-  }
-
-  public synchronized boolean isDown(String emitter) {
-    VideoServer server = videoServers.get(emitter);
-    return server != null && server.state() != State.UP;
-  }
-
   // shut down: Janus reported it, so its rooms and sessions are gone
   public synchronized boolean isShutDown() {
     return !videoServers.isEmpty()

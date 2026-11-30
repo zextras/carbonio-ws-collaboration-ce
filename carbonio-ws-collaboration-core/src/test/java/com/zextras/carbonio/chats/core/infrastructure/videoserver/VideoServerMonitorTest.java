@@ -365,47 +365,39 @@ class VideoServerMonitorTest {
   }
 
   @Test
-  void aVideoServerNeverHeardFrom_isNotDown() {
-    assertFalse(monitor.isDown("vs-1"));
-    assertFalse(monitor.isDown());
+  void aVideoServerNeverHeardFrom_isNotShutDown() {
     assertFalse(monitor.isShutDown("vs-1"));
     assertFalse(monitor.isShutDown());
   }
 
   @Test
-  void aShutDownVideoServer_isDownAndShutDown_untilItsNextHeartbeat() {
+  void aShutDownVideoServer_isShutDown_untilItsNextHeartbeat() {
     monitor.onHeartbeat("vs-1", 100);
     monitor.onShutdown("vs-1", 200);
 
-    assertTrue(monitor.isDown("vs-1"));
     assertTrue(monitor.isShutDown("vs-1"));
 
     monitor.onHeartbeat("vs-1", 300);
 
-    assertFalse(monitor.isDown("vs-1"));
     assertFalse(monitor.isShutDown("vs-1"));
   }
 
   @Test
-  void aVideoServerSilentForOverAMinute_isDownAtTheNextCheck_butNotShutDown() {
+  void aVideoServerSilentForOverAMinute_isNotShutDown() {
     monitor.onHeartbeat("vs-1", 0);
     elapse(Duration.ofSeconds(61));
-    assertFalse(monitor.isDown("vs-1"));
 
     runHeartbeatCheck();
 
-    assertTrue(monitor.isDown("vs-1"));
     assertFalse(monitor.isShutDown("vs-1"));
   }
 
   @Test
-  void theVideoServer_isDownAndShutDown_withoutNamingIt() {
+  void theVideoServer_isShutDown_withoutNamingIt() {
     monitor.onHeartbeat("vs-1", 100);
-    assertFalse(monitor.isDown());
     assertFalse(monitor.isShutDown());
 
     monitor.onShutdown("vs-1", 200);
-    assertTrue(monitor.isDown());
     assertTrue(monitor.isShutDown());
   }
 
@@ -422,18 +414,11 @@ class VideoServerMonitorTest {
   }
 
   @Test
-  void brokerDown_makesAnUpVideoServerDown_butNotShutDown_untilItsNextHeartbeat() {
+  void brokerDown_doesNotShutDownAnUpVideoServer() {
     monitor.onHeartbeat("vs-1", 100);
 
     monitor.onBrokerLost();
 
-    assertTrue(monitor.isDown("vs-1"));
-    assertTrue(monitor.isDown());
     assertFalse(monitor.isShutDown("vs-1"));
-
-    monitor.onBrokerRecovered();
-    monitor.onHeartbeat("vs-1", 200);
-
-    assertFalse(monitor.isDown("vs-1"));
   }
 }

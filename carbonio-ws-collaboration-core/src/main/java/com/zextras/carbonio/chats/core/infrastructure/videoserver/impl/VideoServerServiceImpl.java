@@ -145,20 +145,7 @@ public class VideoServerServiceImpl implements VideoServerService {
     return videoServerClient;
   }
 
-  private VideoServerClient liveClientFor(VideoServerMeeting videoServerMeeting) {
-    if (isVideoServerDown(videoServerMeeting)) {
-      throw new VideoServerException(
-          "The video server of the meeting " + videoServerMeeting.getMeetingId() + " is down");
-    }
-    return clientFor(videoServerMeeting);
-  }
-
   protected void afterMeetingStarted(String meetingId, VideoServerClient client) {}
-
-  // refuse media calls at once instead of waiting for the HTTP timeout
-  protected boolean isVideoServerDown(VideoServerMeeting videoServerMeeting) {
-    return videoServerMonitor.isDown();
-  }
 
   // skip Janus on leave and stop only once it confirmed its rooms and sessions are gone
   protected boolean isVideoServerShutDown(VideoServerMeeting videoServerMeeting) {
@@ -369,7 +356,7 @@ public class VideoServerServiceImpl implements VideoServerService {
       boolean audioStreamOn) {
     VideoServerMeeting videoServerMeeting = getVideoServerMeeting(meetingId);
 
-    VideoServerClient client = liveClientFor(videoServerMeeting);
+    VideoServerClient client = clientFor(videoServerMeeting);
 
     Optional<VideoServerSession> videoServerSession =
         videoServerMeeting.getVideoServerSessions().stream()
@@ -539,7 +526,7 @@ public class VideoServerServiceImpl implements VideoServerService {
 
     VideoServerMeeting videoServerMeeting = getVideoServerMeeting(meetingId);
     VideoServerSession videoServerSession = getVideoServerSession(userId, videoServerMeeting);
-    VideoServerClient client = liveClientFor(videoServerMeeting);
+    VideoServerClient client = clientFor(videoServerMeeting);
 
     try {
       switch (mediaStreamSettingsDto.getType()) {
@@ -674,7 +661,7 @@ public class VideoServerServiceImpl implements VideoServerService {
     }
 
     muteAudioStream(
-        liveClientFor(videoServerMeeting),
+        clientFor(videoServerMeeting),
         videoServerMeeting.getConnectionId(),
         videoServerSession.getConnectionId(),
         userId,
@@ -720,7 +707,7 @@ public class VideoServerServiceImpl implements VideoServerService {
     VideoServerSession videoServerSession = getVideoServerSession(userId, videoServerMeeting);
 
     startVideoIn(
-        liveClientFor(videoServerMeeting),
+        clientFor(videoServerMeeting),
         videoServerSession.getConnectionId(),
         videoServerSession.getVideoInHandleId(),
         sdp);
@@ -754,7 +741,7 @@ public class VideoServerServiceImpl implements VideoServerService {
     if (temporal != null) stream.temporal(temporal);
     VideoRoomResponse response =
         sendVideoRoomPluginMessage(
-            liveClientFor(videoServerMeeting),
+            clientFor(videoServerMeeting),
             session.getConnectionId(),
             session.getVideoInHandleId(),
             VideoRoomConfigureRequest.create()
@@ -771,7 +758,7 @@ public class VideoServerServiceImpl implements VideoServerService {
       String userId, String meetingId, SubscriptionUpdatesDto subscriptionUpdatesDto) {
     VideoServerMeeting videoServerMeeting = getVideoServerMeeting(meetingId);
     VideoServerSession videoServerSession = getVideoServerSession(userId, videoServerMeeting);
-    VideoServerClient client = liveClientFor(videoServerMeeting);
+    VideoServerClient client = clientFor(videoServerMeeting);
     ChatsLogger.debug(
         String.format(
             "Subscriptions: user=%s meeting=%s subscribe=%d unsubscribe=%d",
@@ -911,7 +898,7 @@ public class VideoServerServiceImpl implements VideoServerService {
     VideoServerSession videoServerSession = getVideoServerSession(userId, videoServerMeeting);
 
     joinAudioBridgeRoom(
-        liveClientFor(videoServerMeeting),
+        clientFor(videoServerMeeting),
         userId,
         videoServerSession.getConnectionId(),
         videoServerSession.getAudioHandleId(),
@@ -962,7 +949,7 @@ public class VideoServerServiceImpl implements VideoServerService {
     VideoServerSession videoServerSession = getVideoServerSession(userId, videoServerMeeting);
 
     iceRestartAudioWithSdp(
-        liveClientFor(videoServerMeeting),
+        clientFor(videoServerMeeting),
         videoServerSession.getConnectionId(),
         videoServerSession.getAudioHandleId(),
         sdp);
@@ -991,7 +978,7 @@ public class VideoServerServiceImpl implements VideoServerService {
   public void iceRestartVideo(String userId, String meetingId, @Nullable String sdp) {
     VideoServerMeeting videoServerMeeting = getVideoServerMeeting(meetingId);
     VideoServerSession videoServerSession = getVideoServerSession(userId, videoServerMeeting);
-    VideoServerClient client = liveClientFor(videoServerMeeting);
+    VideoServerClient client = clientFor(videoServerMeeting);
 
     if (sdp == null) {
       iceRestartVideoIn(
@@ -1051,7 +1038,7 @@ public class VideoServerServiceImpl implements VideoServerService {
     VideoServerSession videoServerSession = getVideoServerSession(userId, videoServerMeeting);
 
     iceRestartScreenWithSdp(
-        liveClientFor(videoServerMeeting),
+        clientFor(videoServerMeeting),
         videoServerSession.getConnectionId(),
         videoServerSession.getScreenHandleId(),
         sdp);
