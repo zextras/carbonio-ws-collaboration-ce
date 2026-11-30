@@ -75,7 +75,7 @@ if [ -f /etc/zextras/service-discover/templates/carbonio-ws-collaboration-templa
   fi
 
   # shellcheck disable=SC1091
-  ( set -a; [ -r /etc/zextras/service-discover/carbonio-ws-collaboration.env ] && . /etc/zextras/service-discover/carbonio-ws-collaboration.env; set +a; consul-template -template "/etc/zextras/service-discover/templates/carbonio-ws-collaboration-template.hcl:/etc/zextras/service-discover/carbonio-ws-collaboration.hcl" -once )
+  ( set +e; set -a; [ -r /etc/zextras/service-discover/carbonio-ws-collaboration.env ] && . /etc/zextras/service-discover/carbonio-ws-collaboration.env; set +a; consul-template -template "/etc/zextras/service-discover/templates/carbonio-ws-collaboration-template.hcl:/etc/zextras/service-discover/carbonio-ws-collaboration.hcl" -once )
   export -n LOCAL_IP
 fi
 
