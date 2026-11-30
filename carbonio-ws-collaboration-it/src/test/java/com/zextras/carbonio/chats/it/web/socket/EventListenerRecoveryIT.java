@@ -109,7 +109,12 @@ class EventListenerRecoveryIT {
   private void reconnectEverything() throws Exception {
     String beforeTheDrop = consumedUserEventQueues().getFirst();
     broker.rabbitmqctl("close_all_connections", "test");
-    verify(videoServerMonitor, timeout(5000)).onBrokerLost();
+    await()
+        .atMost(Duration.ofSeconds(5))
+        .untilAsserted(() -> verify(videoServerMonitor).onBrokerLost());
+    await()
+        .atMost(Duration.ofSeconds(10))
+        .untilAsserted(() -> verify(videoServerMonitor).onBrokerRecovered());
     await()
         .atMost(Duration.ofSeconds(10))
         .until(

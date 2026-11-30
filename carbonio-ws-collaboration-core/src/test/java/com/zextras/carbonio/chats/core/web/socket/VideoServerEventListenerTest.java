@@ -189,6 +189,18 @@ class VideoServerEventListenerTest {
   }
 
   @Test
+  void startup_isRelayedSeparatelyFromHeartbeats() throws Exception {
+    handleEvent(
+        new VideoServerEvent()
+            .type(256)
+            .emitter("videoserver-1")
+            .eventInfo(new EventInfo().status("started")));
+
+    verify(eventDispatcher).sendVideoServerStarted("videoserver-1");
+    verify(eventDispatcher, never()).sendVideoServerHeartbeat(anyString());
+  }
+
+  @Test
   void anUnreadableEvent_isSkippedInsteadOfClosingTheChannel() throws Exception {
     listener.start();
     verify(channel)

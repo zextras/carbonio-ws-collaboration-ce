@@ -326,6 +326,30 @@ class VideoServerMonitorTest {
   }
 
   @Test
+  void startupWithinTenSecondsOfShutdown_restoresAvailability() {
+    monitor.onHeartbeat("vs-1");
+    monitor.onShutdown("vs-1");
+    elapse(Duration.ofSeconds(1));
+
+    monitor.onStarted("vs-1");
+
+    assertTrue(monitor.isAvailable("vs-1"));
+    assertFalse(monitor.isShutDown("vs-1"));
+    assertEquals(List.of(RESTORED, DISCONNECTED, RESTORED), broadcastTypes());
+  }
+
+  @Test
+  void startupWhileTheBrokerIsDown_doesNotRestoreAvailability() {
+    monitor.onShutdown("vs-1");
+    monitor.onBrokerLost();
+
+    monitor.onStarted("vs-1");
+
+    assertFalse(monitor.isAvailable("vs-1"));
+    assertTrue(monitor.isShutDown("vs-1"));
+  }
+
+  @Test
   void aVideoServerNeverHeardFrom_isNotShutDown() {
     assertFalse(monitor.isShutDown("vs-1"));
     assertFalse(monitor.isShutDown());

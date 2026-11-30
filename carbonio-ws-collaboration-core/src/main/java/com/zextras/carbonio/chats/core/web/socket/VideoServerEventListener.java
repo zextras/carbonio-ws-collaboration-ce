@@ -61,6 +61,7 @@ public class VideoServerEventListener {
   private static final String SUBSCRIBING = "subscribing";
   private static final String UPDATED = "updated";
   private static final String PUBLISHED = "published";
+  private static final String STARTED = "started";
   private static final String SHUTDOWN = "shutdown";
 
   private static final int JSEP_TYPE = 8;
@@ -208,6 +209,7 @@ public class VideoServerEventListener {
     String emitter = Objects.requireNonNullElse(event.getEmitter(), "");
     String status = event.getEventInfo() == null ? null : event.getEventInfo().getStatus();
     switch (status) {
+      case STARTED -> eventDispatcher.sendVideoServerStarted(emitter);
       case SHUTDOWN -> eventDispatcher.sendVideoServerShutdown(emitter);
       case null, default -> eventDispatcher.sendVideoServerHeartbeat(emitter);
     }

@@ -81,19 +81,27 @@ public class VideoServerMonitor {
         TimeUnit.MILLISECONDS);
   }
 
-  public void onHeartbeat(String emitter) {
-    track(emitter, State.UP);
+  public synchronized void onHeartbeat(String emitter) {
+    VideoServer last = videoServers.get(emitter);
+    if (last != null && isJustShutDown(last)) return;
+    markUp(emitter);
   }
 
-  public void onShutdown(String emitter) {
+  public synchronized void onStarted(String emitter) {
+    markUp(emitter);
+  }
+
+  public synchronized void onShutdown(String emitter) {
     track(emitter, State.SHUT_DOWN);
   }
 
-  private synchronized void track(String emitter, State state) {
+  private void markUp(String emitter) {
     // deliveries still queued when the connection dropped run after onBrokerLost
-    if (state == State.UP && !brokerConnected) return;
+    if (brokerConnected) track(emitter, State.UP);
+  }
+
+  private void track(String emitter, State state) {
     VideoServer last = videoServers.get(emitter);
-    if (state == State.UP && last != null && isJustShutDown(last)) return;
     if (last == null ? state == State.SHUT_DOWN : last.state() != state) log(emitter, state);
     videoServers.put(emitter, new VideoServer(state, clock.instant()));
     update();

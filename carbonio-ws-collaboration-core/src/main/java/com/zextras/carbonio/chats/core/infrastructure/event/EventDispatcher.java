@@ -17,6 +17,10 @@ public interface EventDispatcher extends HealthIndicator {
 
   void sendVideoServerHeartbeat(String emitter);
 
+  default void sendVideoServerStarted(String emitter) {
+    sendVideoServerHeartbeat(emitter);
+  }
+
   void sendVideoServerShutdown(String emitter);
 
   void stop();

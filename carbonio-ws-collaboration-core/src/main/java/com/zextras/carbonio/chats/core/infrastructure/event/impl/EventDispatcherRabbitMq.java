@@ -35,6 +35,7 @@ public class EventDispatcherRabbitMq implements EventDispatcher {
   private static final String USERS_HEADER = "users";
   private static final String QUEUE_ID_HEADER = "queueId";
   private static final String VIDEO_SERVER_HEADER = "videoserver";
+  private static final String VIDEO_SERVER_STARTED_HEADER = "videoserver-started";
   private static final String VIDEO_SERVER_SHUTDOWN_HEADER = "videoserver-shutdown";
   private static final int MAX_PENDING_EVENTS = 10_000;
   private static final int MAX_USERS_PER_MESSAGE = 1_000;
@@ -126,6 +127,11 @@ public class EventDispatcherRabbitMq implements EventDispatcher {
   @Override
   public void sendVideoServerHeartbeat(String emitter) {
     publish(Map.of(VIDEO_SERVER_HEADER, emitter), new byte[0]);
+  }
+
+  @Override
+  public void sendVideoServerStarted(String emitter) {
+    publish(Map.of(VIDEO_SERVER_HEADER, emitter, VIDEO_SERVER_STARTED_HEADER, true), new byte[0]);
   }
 
   @Override
