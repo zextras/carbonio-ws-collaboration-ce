@@ -34,7 +34,6 @@ import com.zextras.carbonio.chats.model.MeetingDto;
 import com.zextras.carbonio.chats.model.MeetingTypeDto;
 import com.zextras.carbonio.chats.model.RoomDto;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
-import io.ebean.annotation.Transactional;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -151,17 +150,6 @@ public class MeetingServiceImpl implements MeetingService {
             });
 
     return meetingMapper.ent2dto(updatedMeeting);
-  }
-
-  @Override
-  @Transactional
-  public boolean stopMeetingIfEmpty(
-      UserPrincipal user, UUID meetingId, Duration minimumMeetingAge) {
-    if (!meetingRepository.tryLockEmptyActiveMeeting(meetingId.toString(), minimumMeetingAge)) {
-      return false;
-    }
-    stopMeeting(user, meetingId);
-    return true;
   }
 
   @Override

@@ -5,7 +5,6 @@
 package com.zextras.carbonio.chats.core.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -43,10 +42,8 @@ import com.zextras.carbonio.chats.model.MemberDto;
 import com.zextras.carbonio.chats.model.ParticipantDto;
 import com.zextras.carbonio.chats.model.RoomDto;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
-import io.ebean.test.ForTests;
 import jakarta.ws.rs.core.Response.Status;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -572,57 +569,6 @@ class MeetingServiceImplTest {
               List.of(user1Id.toString(), user2Id.toString()),
               MeetingStopped.create().meetingId(meetingId));
       verifyNoInteractions(messageDispatcher);
-    }
-
-    @Test
-    void stopMeetingIfEmpty_testStopsWhenTheMeetingIsStillEmpty() {
-      UUID meetingId = UUID.randomUUID();
-      UUID roomId = UUID.randomUUID();
-      when(meetingRepository.getById(meetingId.toString()))
-          .thenReturn(
-              Optional.of(
-                  Meeting.create()
-                      .id(meetingId.toString())
-                      .roomId(roomId.toString())
-                      .meetingType(MeetingType.PERMANENT)
-                      .active(true)));
-      when(meetingRepository.update(any())).thenAnswer(invocation -> invocation.getArgument(0));
-      when(roomService.getRoom(roomId))
-          .thenReturn(
-              Optional.of(
-                  Room.create()
-                      .id(roomId.toString())
-                      .type(RoomTypeDto.GROUP)
-                      .subscriptions(
-                          List.of(Subscription.create().userId(user1Id.toString()).owner(true)))));
-      when(meetingRepository.tryLockEmptyActiveMeeting(meetingId.toString(), Duration.ZERO))
-          .thenReturn(true);
-
-      ForTests.noTransactional(
-          () ->
-              assertTrue(
-                  meetingService.stopMeetingIfEmpty(
-                      UserPrincipal.create(user1Id), meetingId, Duration.ZERO)));
-
-      verify(videoServerService).stopMeeting(meetingId.toString());
-      verify(participantService).clear(meetingId);
-      verify(eventDispatcher)
-          .sendToUserExchange(
-              List.of(user1Id.toString()), MeetingStopped.create().meetingId(meetingId));
-    }
-
-    @Test
-    void stopMeetingIfEmpty_testDoesNothingWhenTheMeetingIsNotEmpty() {
-      UUID meetingId = UUID.randomUUID();
-
-      ForTests.noTransactional(
-          () ->
-              assertFalse(
-                  meetingService.stopMeetingIfEmpty(
-                      UserPrincipal.create(user1Id), meetingId, Duration.ZERO)));
-
-      verify(meetingRepository).tryLockEmptyActiveMeeting(meetingId.toString(), Duration.ZERO);
-      verifyNoInteractions(videoServerService, participantService, eventDispatcher);
     }
 
     @Test

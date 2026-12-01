@@ -11,7 +11,6 @@ import com.zextras.carbonio.chats.core.data.entity.ParticipantId;
 import com.zextras.carbonio.chats.core.data.model.StaleParticipant;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
 import io.ebean.Database;
-import io.ebean.annotation.Transactional;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -79,7 +78,6 @@ public class EbeanParticipantRepository implements ParticipantRepository {
   }
 
   @Override
-  @Transactional
   public List<StaleParticipant> claimStaleParticipants(Duration staleParticipantAge) {
     return db.sqlQuery(
             "UPDATE CHATS.PARTICIPANT SET UPDATED_AT = now()"

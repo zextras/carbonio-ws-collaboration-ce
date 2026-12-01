@@ -5,7 +5,6 @@
 package com.zextras.carbonio.chats.it.repository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.zextras.carbonio.chats.core.data.model.StaleParticipant;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
@@ -18,6 +17,9 @@ import io.ebean.Database;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -77,9 +79,18 @@ class ParticipantRepositoryIT {
   }
 
   @Test
-  void claimStaleParticipants_doesNotReturnTheSameParticipantTwice() {
-    participantRepository.claimStaleParticipants(TWELVE_HOURS);
+  void concurrentClaimsReturnTheStaleParticipantOnlyOnce() throws Exception {
+    var first =
+        CompletableFuture.supplyAsync(
+            () -> participantRepository.claimStaleParticipants(TWELVE_HOURS));
+    var second =
+        CompletableFuture.supplyAsync(
+            () -> participantRepository.claimStaleParticipants(TWELVE_HOURS));
 
-    assertTrue(participantRepository.claimStaleParticipants(TWELVE_HOURS).isEmpty());
+    assertEquals(
+        List.of(new StaleParticipant(meetingId.toString(), staleUserId.toString(), staleQueueId)),
+        Stream.concat(
+                first.get(5, TimeUnit.SECONDS).stream(), second.get(5, TimeUnit.SECONDS).stream())
+            .toList());
   }
 }

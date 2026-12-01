@@ -5,7 +5,6 @@
 package com.zextras.carbonio.chats.core.repository;
 
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
-import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -22,10 +21,4 @@ public interface MeetingRepository {
   Meeting update(Meeting meeting);
 
   void delete(Meeting meeting);
-
-  List<Meeting> findEmptyActiveMeetings(Duration minimumMeetingAge);
-
-  boolean tryLockEmptyActiveMeeting(String meetingId, Duration minimumMeetingAge);
-
-  boolean lockActiveMeetingForJoin(String meetingId);
 }

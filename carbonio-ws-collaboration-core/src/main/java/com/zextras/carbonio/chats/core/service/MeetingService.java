@@ -9,7 +9,6 @@ import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
 import com.zextras.carbonio.chats.model.MeetingDto;
 import com.zextras.carbonio.chats.model.MeetingTypeDto;
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -27,8 +26,6 @@ public interface MeetingService {
   MeetingDto startMeeting(UserPrincipal user, UUID meetingId);
 
   MeetingDto stopMeeting(UserPrincipal user, UUID meetingId);
-
-  boolean stopMeetingIfEmpty(UserPrincipal user, UUID meetingId, Duration minimumMeetingAge);
 
   List<MeetingDto> getMeetings(UserPrincipal currentUser);
 

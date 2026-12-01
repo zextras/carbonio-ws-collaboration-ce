@@ -44,7 +44,6 @@ import com.zextras.carbonio.chats.core.exception.NotFoundException;
 import com.zextras.carbonio.chats.core.exception.VideoServerException;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
-import com.zextras.carbonio.chats.core.repository.MeetingRepository;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
 import com.zextras.carbonio.chats.core.service.*;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
@@ -55,18 +54,14 @@ import com.zextras.carbonio.chats.model.MediaQualityRequestDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto.TypeEnum;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
-import io.ebean.test.ForTests;
 import jakarta.ws.rs.core.Response.Status;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -78,7 +73,6 @@ class ParticipantServiceImplTest {
 
   private final ParticipantService participantService;
   private final MeetingService meetingService;
-  private final MeetingRepository meetingRepository;
   private final RoomService roomService;
   private final MembersService membersService;
   private final ParticipantRepository participantRepository;
@@ -88,7 +82,6 @@ class ParticipantServiceImplTest {
 
   public ParticipantServiceImplTest() {
     this.meetingService = mock(MeetingService.class);
-    this.meetingRepository = mock(MeetingRepository.class);
     this.roomService = mock(RoomService.class);
     this.membersService = mock(MembersService.class);
     this.participantRepository = mock(ParticipantRepository.class);
@@ -98,7 +91,6 @@ class ParticipantServiceImplTest {
     this.participantService =
         new ParticipantServiceImpl(
             meetingService,
-            meetingRepository,
             roomService,
             membersService,
             participantRepository,
@@ -135,19 +127,8 @@ class ParticipantServiceImplTest {
   private UUID scheduledMeetingId;
   private Meeting scheduledMeeting;
 
-  @BeforeAll
-  static void disableTransactions() {
-    ForTests.enableTransactional(false);
-  }
-
-  @AfterAll
-  static void enableTransactions() {
-    ForTests.enableTransactional(true);
-  }
-
   @BeforeEach
   void init() {
-    when(meetingRepository.lockActiveMeetingForJoin(any())).thenReturn(true);
     when(clock.instant()).thenReturn(Instant.parse("2022-01-01T11:00:00Z"));
     when(clock.getZone()).thenReturn(ZoneId.systemDefault());
 
@@ -236,24 +217,6 @@ class ParticipantServiceImplTest {
   @Nested
   @DisplayName("Insert PERMANENT meeting participant tests")
   class InsertPermanentMeetingParticipantTests {
-
-    @Test
-    void doesNotCallJanusWhenCleanupHasAlreadyStoppedTheMeeting() {
-      UserPrincipal currentUser = UserPrincipal.create(user3Id).queueId(user3Queue1);
-      when(meetingService.getMeetingEntity(permanentMeetingId))
-          .thenReturn(Optional.of(permanentMeeting));
-      when(roomService.getRoom(roomId)).thenReturn(Optional.of(room));
-      when(meetingRepository.lockActiveMeetingForJoin(permanentMeetingId.toString()))
-          .thenReturn(false);
-
-      assertThrows(
-          ConflictException.class,
-          () ->
-              participantService.insertMeetingParticipant(
-                  permanentMeetingId, JoinSettingsDto.create(), currentUser));
-
-      verifyNoInteractions(videoServerService, eventDispatcher);
-    }
 
     @Test
     @DisplayName("It inserts the current user as meeting participant")
@@ -556,8 +519,7 @@ class ParticipantServiceImplTest {
                   .meetingId(meeting2Id)
                   .userId(user2Id)
                   .reason(MeetingParticipantLeftReason.LEFT));
-      verify(meetingService, times(1))
-          .stopMeetingIfEmpty(UserPrincipal.create(user2Id), meeting2Id, Duration.ZERO);
+      verify(meetingService, times(1)).stopMeeting(UserPrincipal.create(user2Id), meeting2Id);
       verifyNoMoreInteractions(
           meetingService,
           roomService,

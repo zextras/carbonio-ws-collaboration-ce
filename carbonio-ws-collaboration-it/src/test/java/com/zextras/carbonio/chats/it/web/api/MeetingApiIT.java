@@ -920,15 +920,13 @@ class MeetingApiIT {
       UUID meetingId =
           meetingTestUtils.generateAndSaveMeeting(
               room1Id,
-              MeetingType.PERMANENT,
               List.of(
                   ParticipantBuilder.create(user2Id, user2Queue)
                       .audioStreamOn(false)
                       .videoStreamOn(true),
                   ParticipantBuilder.create(user3Id, user3Queue)
                       .audioStreamOn(false)
-                      .videoStreamOn(false)),
-              true);
+                      .videoStreamOn(false)));
       meetingTestUtils.insertVideoServerMeeting(
           meetingId.toString(),
           "connectionId",
@@ -1017,7 +1015,6 @@ class MeetingApiIT {
       UUID meetingId =
           meetingTestUtils.generateAndSaveMeeting(
               room1Id,
-              MeetingType.PERMANENT,
               List.of(
                   ParticipantBuilder.create(user1Id, user2Queue)
                       .audioStreamOn(true)
@@ -1027,8 +1024,7 @@ class MeetingApiIT {
                       .videoStreamOn(true),
                   ParticipantBuilder.create(user3Id, user3Queue)
                       .audioStreamOn(false)
-                      .videoStreamOn(false)),
-              true);
+                      .videoStreamOn(false)));
       meetingTestUtils.insertVideoServerSession(
           meetingTestUtils.insertVideoServerMeeting(
               meetingId.toString(),
