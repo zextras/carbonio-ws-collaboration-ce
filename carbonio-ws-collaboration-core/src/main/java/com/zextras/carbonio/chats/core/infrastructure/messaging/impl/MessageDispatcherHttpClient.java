@@ -89,7 +89,8 @@ public class MessageDispatcherHttpClient implements MessageDispatcherClient {
           "MongooseIm GraphQL error on "
               + context
               + ": "
-              + objectMapper.writeValueAsString(graphQlResponse.getErrors()));
+              + objectMapper.writeValueAsString(graphQlResponse.getErrors()),
+          graphQlResponse.errorCodes());
     }
     return graphQlResponse;
   }

@@ -7,6 +7,7 @@ package com.zextras.carbonio.chats.core.infrastructure.messaging.impl;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.zextras.carbonio.chats.core.data.entity.FileMetadata;
+import com.zextras.carbonio.chats.core.exception.MessageDispatcherException;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcherClient;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageType;
@@ -15,17 +16,21 @@ import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.Sta
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.xmpp.XmppMessageBuilder;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.xmpp.XmppMessageFactory;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.xmpp.XmppMessageFactory.ForwardedAttachmentParams;
+import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.model.ForwardMessageDto;
 import jakarta.annotation.Nullable;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 @Singleton
 public class MessageDispatcherMongooseImpl implements MessageDispatcher {
 
   private static final String DOMAIN = "carbonio";
   private static final String MUC_DOMAIN = "muclight.carbonio";
+  private static final Set<String> ALREADY_REMOVED_ERROR_CODES =
+      Set.of("room_not_found", "not_room_member");
 
   private final MessageDispatcherClient messageDispatcherClient;
 
@@ -98,8 +103,23 @@ public class MessageDispatcherMongooseImpl implements MessageDispatcher {
 
   @Override
   public void removeRoomMember(String roomId, String userIdToRemove) {
-    messageDispatcherClient.executeMutation(
-        GraphQlMutation.kickUser(roomIdToRoomDomain(roomId), userIdToUserDomain(userIdToRemove)));
+    try {
+      messageDispatcherClient.executeMutation(
+          GraphQlMutation.kickUser(roomIdToRoomDomain(roomId), userIdToUserDomain(userIdToRemove)));
+    } catch (MessageDispatcherException e) {
+      List<String> codes = e.getGraphQlErrorCodes();
+      if (codes.isEmpty() || !ALREADY_REMOVED_ERROR_CODES.containsAll(codes)) {
+        throw e;
+      }
+      ChatsLogger.warn(
+          MessageDispatcherMongooseImpl.class,
+          "User "
+              + userIdToRemove
+              + " is already not in room "
+              + roomId
+              + " on MongooseIM: "
+              + codes);
+    }
   }
 
   @Override

@@ -5,6 +5,7 @@
 package com.zextras.carbonio.chats.core.infrastructure.messaging.impl;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,6 +25,7 @@ import com.zextras.carbonio.chats.core.web.utility.HttpClient;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import org.apache.http.HttpEntity;
 import org.apache.http.StatusLine;
@@ -180,6 +182,39 @@ class MessageDispatcherHttpClientTest {
               () -> dispatcherHttpClient.executeMutation(aBody()));
 
       assertTrue(ex.getMessage().contains("stanza rejected"));
+      assertEquals(List.of(""), ex.getGraphQlErrorCodes());
+    }
+
+    @Test
+    @DisplayName("Populates the GraphQL error codes from the errors extensions")
+    void executeMutation_populatesGraphQlErrorCodes() throws IOException {
+      CloseableHttpResponse response =
+          mockHttpResponse(
+              200,
+              "{\"errors\":[{\"message\":\"a\",\"extensions\":{\"code\":\"room_not_found\"}},"
+                  + "{\"message\":\"b\",\"extensions\":{\"code\":\"not_room_member\"}}]}");
+      when(httpClient.sendPost(anyString(), any(), anyString())).thenReturn(response);
+
+      MessageDispatcherException ex =
+          assertThrows(
+              MessageDispatcherException.class,
+              () -> dispatcherHttpClient.executeMutation(aBody()));
+
+      assertEquals(List.of("room_not_found", "not_room_member"), ex.getGraphQlErrorCodes());
+    }
+
+    @Test
+    @DisplayName("Carries no GraphQL error codes on HTTP failure")
+    void executeMutation_noGraphQlErrorCodesOnHttpError() throws IOException {
+      CloseableHttpResponse response = mockHttpResponse(503, "Service Unavailable");
+      when(httpClient.sendPost(anyString(), any(), anyString())).thenReturn(response);
+
+      MessageDispatcherException ex =
+          assertThrows(
+              MessageDispatcherException.class,
+              () -> dispatcherHttpClient.executeMutation(aBody()));
+
+      assertTrue(ex.getGraphQlErrorCodes().isEmpty());
     }
   }
 }

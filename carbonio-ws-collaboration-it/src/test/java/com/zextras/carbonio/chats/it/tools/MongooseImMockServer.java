@@ -116,6 +116,23 @@ public class MongooseImMockServer extends ClientAndServer implements CloseableRe
     when(request).respond(getResponse(success));
   }
 
+  public void mockRemoveRoomMemberGraphQlError(String roomId, String idToRemove, String errorCode) {
+    HttpRequest request = getRemoveRoomMemberRequest(roomId, idToRemove);
+    clear(request);
+    when(request)
+        .respond(
+            response()
+                .withStatusCode(200)
+                .withBody(
+                    String.format(
+                        "{\"data\":{\"muc_light\":{\"kickUser\":null}},\"errors\":[{\"path\":[\"muc_light\",\"kickUser\"],"
+                            + "\"message\":\"error\",\"extensions\":{\"code\":\"%s\"}}]}",
+                        errorCode))
+                .withHeaders(
+                    Header.header("Authorization", "Basic dXNlcm5hbWU6cGFzc3dvcmQ="),
+                    Header.header("Accept", "application/json")));
+  }
+
   public HttpRequest getAddUserToContactsRequest(String user1id, String user2id) {
     return getRequest(
         "POST",

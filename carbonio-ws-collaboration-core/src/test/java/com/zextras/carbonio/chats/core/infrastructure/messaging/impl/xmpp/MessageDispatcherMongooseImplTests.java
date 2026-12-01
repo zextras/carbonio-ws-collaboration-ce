@@ -26,10 +26,13 @@ import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.Gra
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.StanzaResponse;
 import com.zextras.carbonio.chats.model.ForwardMessageDto;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 @UnitTest
@@ -405,6 +408,66 @@ class MessageDispatcherMongooseImplTests {
           () ->
               messageDispatcherMongooseImpl.sendMeetingEnded(
                   "room-1", "user-1", OffsetDateTime.parse("2024-01-01T10:00:00Z"), 300L));
+    }
+  }
+
+  @Nested
+  @DisplayName("removeRoomMember tests")
+  class RemoveRoomMemberTests {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"room_not_found", "not_room_member"})
+    @DisplayName("Returns normally when MongooseIM reports the user is already not in the room")
+    void removeRoomMember_swallowsAlreadyRemovedCodes(String code) {
+      when(messageDispatcherClient.executeMutation(any()))
+          .thenThrow(new MessageDispatcherException("err", List.of(code)));
+
+      assertDoesNotThrow(() -> messageDispatcherMongooseImpl.removeRoomMember("room-1", "user-1"));
+    }
+
+    @Test
+    @DisplayName("Returns normally when every error code means the user is already removed")
+    void removeRoomMember_swallowsListOfAlreadyRemovedCodes() {
+      when(messageDispatcherClient.executeMutation(any()))
+          .thenThrow(
+              new MessageDispatcherException("err", List.of("room_not_found", "not_room_member")));
+
+      assertDoesNotThrow(() -> messageDispatcherMongooseImpl.removeRoomMember("room-1", "user-1"));
+    }
+
+    @Test
+    @DisplayName("Rethrows for any other error code")
+    void removeRoomMember_rethrowsOtherCode() {
+      when(messageDispatcherClient.executeMutation(any()))
+          .thenThrow(new MessageDispatcherException("err", List.of("internal_server_error")));
+
+      assertThrows(
+          MessageDispatcherException.class,
+          () -> messageDispatcherMongooseImpl.removeRoomMember("room-1", "user-1"));
+    }
+
+    @Test
+    @DisplayName("Rethrows when the error list mixes an ignorable code with another one")
+    void removeRoomMember_rethrowsMixedCodes() {
+      when(messageDispatcherClient.executeMutation(any()))
+          .thenThrow(
+              new MessageDispatcherException(
+                  "err", List.of("not_room_member", "internal_server_error")));
+
+      assertThrows(
+          MessageDispatcherException.class,
+          () -> messageDispatcherMongooseImpl.removeRoomMember("room-1", "user-1"));
+    }
+
+    @Test
+    @DisplayName("Rethrows when the error carries no code, as on HTTP failures")
+    void removeRoomMember_rethrowsWithoutCodes() {
+      when(messageDispatcherClient.executeMutation(any()))
+          .thenThrow(new MessageDispatcherException("MongooseIm returns error: 503"));
+
+      assertThrows(
+          MessageDispatcherException.class,
+          () -> messageDispatcherMongooseImpl.removeRoomMember("room-1", "user-1"));
     }
   }
 }
