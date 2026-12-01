@@ -11,6 +11,7 @@ import com.zextras.carbonio.chats.core.data.entity.VideoServerSession;
 import com.zextras.carbonio.chats.core.exception.VideoServerException;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerClient;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerConfig;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.codec.VideoCodec;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.media.Feed;
@@ -68,6 +69,7 @@ public class VideoServerServiceImpl implements VideoServerService {
   private final VideoServerClient videoServerClient;
   private final VideoServerMeetingRepository videoServerMeetingRepository;
   private final VideoServerSessionRepository videoServerSessionRepository;
+  private final VideoServerMonitor videoServerMonitor;
   private final Clock clock;
 
   private final VideoServerConfig videoServerConfig;
@@ -78,10 +80,12 @@ public class VideoServerServiceImpl implements VideoServerService {
       VideoServerClient videoServerClient,
       VideoServerMeetingRepository videoServerMeetingRepository,
       VideoServerSessionRepository videoServerSessionRepository,
+      VideoServerMonitor videoServerMonitor,
       Clock clock) {
     this.videoServerClient = videoServerClient;
     this.videoServerMeetingRepository = videoServerMeetingRepository;
     this.videoServerSessionRepository = videoServerSessionRepository;
+    this.videoServerMonitor = videoServerMonitor;
     this.clock = clock;
     this.videoServerConfig = videoServerConfig;
   }
@@ -142,6 +146,11 @@ public class VideoServerServiceImpl implements VideoServerService {
   }
 
   protected void afterMeetingStarted(String meetingId, VideoServerClient client) {}
+
+  // skip Janus on leave and stop only once it confirmed its rooms and sessions are gone
+  protected boolean isVideoServerShutDown(VideoServerMeeting videoServerMeeting) {
+    return videoServerMonitor.isShutDown();
+  }
 
   private VideoServerResponse createMeetingConnection(VideoServerClient client) {
     VideoServerResponse response = createConnection(client);
@@ -230,33 +239,35 @@ public class VideoServerServiceImpl implements VideoServerService {
         .getById(meetingId)
         .ifPresent(
             videoServerMeeting -> {
-              VideoServerClient client = clientFor(videoServerMeeting);
+              if (!isVideoServerShutDown(videoServerMeeting)) {
+                VideoServerClient client = clientFor(videoServerMeeting);
 
-              destroyAudioBridgeRoom(
-                  client,
-                  meetingId,
-                  videoServerMeeting.getConnectionId(),
-                  videoServerMeeting.getAudioHandleId(),
-                  videoServerMeeting.getAudioRoomId());
-              destroyVideoRoom(
-                  client,
-                  meetingId,
-                  videoServerMeeting.getConnectionId(),
-                  videoServerMeeting.getVideoHandleId(),
-                  videoServerMeeting.getVideoRoomId());
+                destroyAudioBridgeRoom(
+                    client,
+                    meetingId,
+                    videoServerMeeting.getConnectionId(),
+                    videoServerMeeting.getAudioHandleId(),
+                    videoServerMeeting.getAudioRoomId());
+                destroyVideoRoom(
+                    client,
+                    meetingId,
+                    videoServerMeeting.getConnectionId(),
+                    videoServerMeeting.getVideoHandleId(),
+                    videoServerMeeting.getVideoRoomId());
 
-              destroyPluginHandle(
-                  client,
-                  videoServerMeeting.getConnectionId(),
-                  videoServerMeeting.getAudioHandleId(),
-                  meetingId);
-              destroyPluginHandle(
-                  client,
-                  videoServerMeeting.getConnectionId(),
-                  videoServerMeeting.getVideoHandleId(),
-                  meetingId);
+                destroyPluginHandle(
+                    client,
+                    videoServerMeeting.getConnectionId(),
+                    videoServerMeeting.getAudioHandleId(),
+                    meetingId);
+                destroyPluginHandle(
+                    client,
+                    videoServerMeeting.getConnectionId(),
+                    videoServerMeeting.getVideoHandleId(),
+                    meetingId);
 
-              destroyConnection(client, videoServerMeeting.getConnectionId(), meetingId);
+                destroyConnection(client, videoServerMeeting.getConnectionId(), meetingId);
+              }
               videoServerMeetingRepository.deleteById(meetingId);
             });
   }
@@ -464,17 +475,18 @@ public class VideoServerServiceImpl implements VideoServerService {
     videoServerMeetingRepository
         .getById(meetingId)
         .ifPresent(
-            videoServerMeeting -> {
-              VideoServerClient client = clientFor(videoServerMeeting);
-              videoServerMeeting.getVideoServerSessions().stream()
-                  .filter(sessionUser -> sessionUser.getUserId().equals(userId))
-                  .findFirst()
-                  .ifPresent(
-                      videoServerSession -> {
-                        destroyParticipantSession(client, meetingId, videoServerSession);
-                        videoServerSessionRepository.remove(videoServerSession);
-                      });
-            });
+            videoServerMeeting ->
+                videoServerMeeting.getVideoServerSessions().stream()
+                    .filter(sessionUser -> sessionUser.getUserId().equals(userId))
+                    .findFirst()
+                    .ifPresent(
+                        videoServerSession -> {
+                          if (!isVideoServerShutDown(videoServerMeeting)) {
+                            destroyParticipantSession(
+                                clientFor(videoServerMeeting), meetingId, videoServerSession);
+                          }
+                          videoServerSessionRepository.remove(videoServerSession);
+                        }));
   }
 
   private void destroyParticipantSession(
