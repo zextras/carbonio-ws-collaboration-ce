@@ -1,3 +1,9 @@
+## [1.16.0](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.10...v1.16.0) (2026-12-01)
+
+### Features
+
+* **meetings:** add a configurable stale participant cleanup job ([#331](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/331)) ([70c50ce](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/70c50ce2c6424c58ff309a1883b0851064d35929))
+
 ## [1.15.10](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.9...v1.15.10) (2026-12-01)
 
 ### Bug Fixes
