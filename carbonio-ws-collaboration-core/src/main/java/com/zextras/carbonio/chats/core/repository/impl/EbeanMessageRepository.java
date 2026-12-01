@@ -206,12 +206,12 @@ public class EbeanMessageRepository implements MessageRepository {
         LEFT JOIN LATERAL (
           SELECT m.id, m.created_at FROM chats.message m
           WHERE m.room_id = s.room_id AND m.deleted = false
-            AND (rus.cleared_at IS NULL OR m.created_at > rus.cleared_at)
+            AND m.created_at > COALESCE(rus.cleared_at, '-infinity'::timestamptz)
           ORDER BY m.created_at DESC, m.id DESC LIMIT 1) lm ON true
         LEFT JOIN LATERAL (
           SELECT e.id, e.created_at FROM chats.system_event e
           WHERE e.room_id = s.room_id
-            AND (rus.cleared_at IS NULL OR e.created_at > rus.cleared_at)
+            AND e.created_at > COALESCE(rus.cleared_at, '-infinity'::timestamptz)
           ORDER BY e.created_at DESC, e.id DESC LIMIT 1) le ON true
         WHERE s.user_id = :userId
         """;

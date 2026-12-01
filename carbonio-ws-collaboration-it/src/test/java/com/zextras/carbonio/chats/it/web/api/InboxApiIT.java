@@ -395,6 +395,21 @@ class InboxApiIT {
     }
 
     @Test
+    @DisplayName("After a clear newer than every item there is no lastItem until a new message")
+    void clearedThenNewMessage() throws Exception {
+      message(otherId, T1);
+      event(otherId, T2);
+      clearHistoryAt(T3);
+
+      assertFalse(conversation().has("lastItem"));
+
+      String fresh = message(otherId, T4);
+      JsonNode last = conversation().get("lastItem");
+      assertEquals("message", last.get("itemType").asText());
+      assertEquals(fresh, last.get("message").get("id").asText());
+    }
+
+    @Test
     @DisplayName("A deleted last message is skipped")
     void deletedLastMessageSkipped() throws Exception {
       String kept = message(otherId, T1);
