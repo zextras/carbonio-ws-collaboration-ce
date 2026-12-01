@@ -29,7 +29,9 @@ public class VideoRoomDataInfo {
 
   private List<VideoRoomDataParticipant> participants;
 
+  @JsonProperty("error_code")
   private String errorCode;
+
   private String error;
 
   public static VideoRoomDataInfo create() {

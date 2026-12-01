@@ -304,10 +304,7 @@ class MeetingServiceImplTest {
       verify(roomService, times(1)).getRoomById(roomId, currentUser);
       verifyNoMoreInteractions(meetingRepository, roomService);
       verifyNoInteractions(
-          videoServerService,
-          participantService,
-          eventDispatcher,
-          messageDispatcher);
+          videoServerService, participantService, eventDispatcher, messageDispatcher);
     }
 
     @Test
@@ -363,10 +360,7 @@ class MeetingServiceImplTest {
       verify(meetingRepository, times(1)).getById(meetingId.toString());
       verifyNoMoreInteractions(meetingRepository);
       verifyNoInteractions(
-          videoServerService,
-          participantService,
-          eventDispatcher,
-          messageDispatcher);
+          videoServerService, participantService, eventDispatcher, messageDispatcher);
     }
 
     @Test

@@ -16,6 +16,7 @@ import com.zextras.carbonio.chats.model.MediaQualityRequestDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto;
 import com.zextras.carbonio.chats.model.SubscriptionUpdatesDto;
 import jakarta.annotation.Nullable;
+import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -29,6 +30,8 @@ public interface ParticipantService {
   void removeMeetingParticipant(Meeting meeting, Room room, UUID userId);
 
   void removeMeetingParticipant(UUID queueId);
+
+  void removeStaleParticipants(Duration staleParticipantAge);
 
   void kickMeetingParticipant(UUID meetingId, UUID userId, UserPrincipal currentUser);
 
