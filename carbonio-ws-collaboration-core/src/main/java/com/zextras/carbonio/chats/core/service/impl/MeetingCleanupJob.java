@@ -8,13 +8,10 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.zextras.carbonio.chats.core.config.AppConfig;
 import com.zextras.carbonio.chats.core.config.ConfigName;
-import com.zextras.carbonio.chats.core.data.model.StaleParticipant;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
-import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
 import com.zextras.carbonio.chats.core.service.ParticipantService;
 import java.math.BigDecimal;
 import java.time.Duration;
-import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -25,19 +22,14 @@ public class MeetingCleanupJob {
   private static final Duration FIRST_RUN_DELAY = Duration.ofMinutes(1);
   private static final Duration DEFAULT_DURATION = Duration.ofHours(12);
 
-  private final ParticipantRepository participantRepository;
   private final ParticipantService participantService;
   private final ScheduledExecutorService scheduler;
   private final Duration staleParticipantAge;
   private final Duration cleanupInterval;
 
   @Inject
-  public MeetingCleanupJob(
-      ParticipantRepository participantRepository,
-      ParticipantService participantService,
-      AppConfig appConfig) {
+  public MeetingCleanupJob(ParticipantService participantService, AppConfig appConfig) {
     this(
-        participantRepository,
         participantService,
         appConfig,
         Executors.newSingleThreadScheduledExecutor(
@@ -45,11 +37,9 @@ public class MeetingCleanupJob {
   }
 
   MeetingCleanupJob(
-      ParticipantRepository participantRepository,
       ParticipantService participantService,
       AppConfig appConfig,
       ScheduledExecutorService scheduler) {
-    this.participantRepository = participantRepository;
     this.participantService = participantService;
     this.scheduler = scheduler;
     staleParticipantAge =
@@ -93,26 +83,9 @@ public class MeetingCleanupJob {
 
   void runCleanup() {
     try {
-      participantRepository
-          .claimStaleParticipants(staleParticipantAge)
-          .forEach(this::removeStaleParticipant);
+      participantService.removeStaleParticipants(staleParticipantAge);
     } catch (Exception e) {
       ChatsLogger.error("Stale meeting participant cleanup failed", e);
-    }
-  }
-
-  private void removeStaleParticipant(StaleParticipant participant) {
-    try {
-      participantService.removeMeetingParticipant(UUID.fromString(participant.queueId()));
-      ChatsLogger.info(
-          String.format(
-              "Removed stale participant '%s' from meeting '%s'",
-              participant.userId(), participant.meetingId()));
-    } catch (Exception e) {
-      ChatsLogger.warn(
-          String.format(
-              "Unable to remove inactive participant '%s' from meeting '%s': %s",
-              participant.userId(), participant.meetingId(), e.getMessage()));
     }
   }
 }
