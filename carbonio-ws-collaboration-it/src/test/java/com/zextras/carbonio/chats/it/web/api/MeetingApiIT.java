@@ -432,6 +432,43 @@ class MeetingApiIT {
     }
 
     @Test
+    @DisplayName(
+        "If the authenticated user isn't a member of the room then it returns a status code 403 and"
+            + " the meeting stays active")
+    void stopMeeting_testUserIsNotRoomMember() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create()
+              .id(room1Id.toString())
+              .type(RoomType.GROUP)
+              .name("room1")
+              .description("Room one"),
+          List.of(
+              RoomMemberField.create().id(user2Id).owner(true),
+              RoomMemberField.create().id(user3Id)));
+      UUID meeting1Id =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              MeetingType.PERMANENT,
+              List.of(
+                  ParticipantBuilder.create(user2Id, user2Queue)
+                      .audioStreamOn(false)
+                      .videoStreamOn(true),
+                  ParticipantBuilder.create(user3Id, user3Queue)
+                      .audioStreamOn(false)
+                      .videoStreamOn(false)),
+              true);
+
+      MockHttpResponse response = dispatcher.post(url(meeting1Id), user1Token);
+
+      assertEquals(403, response.getStatus());
+      assertEquals(0, response.getOutput().length);
+      Optional<Meeting> meeting = meetingTestUtils.getMeetingById(meeting1Id);
+      assertTrue(meeting.isPresent());
+      assertTrue(meeting.get().getActive());
+      assertEquals(2, meeting.get().getParticipants().size());
+    }
+
+    @Test
     @DisplayName("The ended line duration is computed from the database times")
     void stopMeeting_testEndedLineDurationFromDatabaseTimes() throws Exception {
       integrationTestUtils.generateAndSaveRoom(

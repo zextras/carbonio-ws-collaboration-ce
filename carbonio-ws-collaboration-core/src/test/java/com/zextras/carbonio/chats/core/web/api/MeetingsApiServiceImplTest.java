@@ -151,6 +151,17 @@ class MeetingsApiServiceImplTest {
   }
 
   @Test
+  void stopMeeting_nonMemberIsForbiddenAndNothingIsStopped() {
+    when(securityContext.getUserPrincipal()).thenReturn(user1);
+    when(meetingService.getMeetingById(meetingId, user1)).thenThrow(new ForbiddenException());
+
+    assertThrows(
+        ForbiddenException.class, () -> meetingsApiService.stopMeeting(meetingId, securityContext));
+
+    verify(meetingService, times(0)).stopMeeting(user1, meetingId);
+  }
+
+  @Test
   void authenticatedUserJoinMeeting() throws Exception {
     when(securityContext.getUserPrincipal()).thenReturn(user1);
     when(participantService.insertMeetingParticipant(meetingId, JoinSettingsDto.create(), user1))

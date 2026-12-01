@@ -247,6 +247,7 @@ public class MeetingsApiServiceImpl implements MeetingsApiService {
   @Override
   public Response stopMeeting(UUID meetingId, SecurityContext securityContext) {
     UserPrincipal currentUser = getCurrentUser(securityContext);
+    meetingService.getMeetingById(meetingId, currentUser);
     return Response.status(Status.OK)
         .entity(meetingMapper.ent2dto(meetingService.stopMeeting(currentUser, meetingId)))
         .build();
