@@ -24,11 +24,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 @UnitTest
-class MeetingCleanupJobTest {
+class StaleParticipantCleanupJobTest {
 
   private ScheduledExecutorService scheduler;
   private ParticipantService participantService;
-  private MeetingCleanupJob cleaner;
+  private StaleParticipantCleanupJob cleaner;
 
   @BeforeEach
   void setUp() {
@@ -37,8 +37,8 @@ class MeetingCleanupJobTest {
     cleaner = cleanerWith(MockAppConfig.create());
   }
 
-  private MeetingCleanupJob cleanerWith(AppConfig appConfig) {
-    return new MeetingCleanupJob(participantService, appConfig, scheduler);
+  private StaleParticipantCleanupJob cleanerWith(AppConfig appConfig) {
+    return new StaleParticipantCleanupJob(participantService, appConfig, scheduler);
   }
 
   @Test

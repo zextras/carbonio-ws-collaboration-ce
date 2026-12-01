@@ -17,7 +17,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 @Singleton
-public class MeetingCleanupJob {
+public class StaleParticipantCleanupJob {
 
   private static final Duration FIRST_RUN_DELAY = Duration.ofMinutes(1);
   private static final Duration DEFAULT_DURATION = Duration.ofHours(12);
@@ -28,15 +28,15 @@ public class MeetingCleanupJob {
   private final Duration cleanupInterval;
 
   @Inject
-  public MeetingCleanupJob(ParticipantService participantService, AppConfig appConfig) {
+  public StaleParticipantCleanupJob(ParticipantService participantService, AppConfig appConfig) {
     this(
         participantService,
         appConfig,
         Executors.newSingleThreadScheduledExecutor(
-            Thread.ofPlatform().name("MeetingCleanupJob").daemon().factory()));
+            Thread.ofPlatform().name("StaleParticipantCleanupJob").daemon().factory()));
   }
 
-  MeetingCleanupJob(
+  StaleParticipantCleanupJob(
       ParticipantService participantService,
       AppConfig appConfig,
       ScheduledExecutorService scheduler) {
@@ -52,7 +52,7 @@ public class MeetingCleanupJob {
     try {
       return appConfig
           .get(String.class, key)
-          .map(MeetingCleanupJob::parseHours)
+          .map(StaleParticipantCleanupJob::parseHours)
           .orElse(DEFAULT_DURATION);
     } catch (IllegalArgumentException | ArithmeticException e) {
       ChatsLogger.warn(
@@ -77,7 +77,7 @@ public class MeetingCleanupJob {
         TimeUnit.SECONDS);
     ChatsLogger.info(
         String.format(
-            "Meeting cleanup scheduled: stale participant threshold %ds, interval %ds",
+            "Stale participant cleanup scheduled: threshold %ds, interval %ds",
             staleParticipantAge.toSeconds(), cleanupInterval.toSeconds()));
   }
 
