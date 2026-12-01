@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 public final class SearchTextUtils {
 
   private static final Pattern NON_WORD_RUN = Pattern.compile("[^\\p{L}\\p{N}_]+");
+  private static final int MAX_WORDS = 10;
 
   private SearchTextUtils() {}
 
@@ -26,6 +27,7 @@ public final class SearchTextUtils {
             .toList();
     return distinct.stream()
         .filter(w -> distinct.stream().noneMatch(other -> !other.equals(w) && other.contains(w)))
+        .limit(MAX_WORDS)
         .toList();
   }
 
