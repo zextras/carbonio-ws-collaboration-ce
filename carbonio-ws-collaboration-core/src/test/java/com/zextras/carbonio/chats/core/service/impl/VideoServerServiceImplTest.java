@@ -23,6 +23,7 @@ import com.zextras.carbonio.chats.core.data.entity.VideoServerSession;
 import com.zextras.carbonio.chats.core.exception.VideoServerException;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerClient;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerConfig;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.media.Feed;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.media.MediaType;
@@ -72,6 +73,7 @@ class VideoServerServiceImplTest {
   private final VideoServerSessionRepository videoServerSessionRepository;
   private final VideoServerService videoServerService;
   private final VideoServerConfig videoServerConfig;
+  private final VideoServerMonitor videoServerMonitor;
 
   public VideoServerServiceImplTest() {
     this.videoServerClient = mock(VideoServerClient.class);
@@ -85,6 +87,7 @@ class VideoServerServiceImplTest {
     when(videoServerConfig.getApiSecret()).thenReturn("token");
     when(videoServerConfig.getBitrate()).thenReturn(8000000);
     when(videoServerConfig.getBitrateCap()).thenReturn(true);
+    videoServerMonitor = mock(VideoServerMonitor.class);
 
     this.videoServerService =
         new VideoServerServiceImpl(
@@ -92,6 +95,7 @@ class VideoServerServiceImplTest {
             injectedVideoServerClient,
             videoServerMeetingRepository,
             videoServerSessionRepository,
+            videoServerMonitor,
             clock) {
           @Override
           protected VideoServerClient clientFor(VideoServerMeeting videoServerMeeting) {
@@ -3298,6 +3302,116 @@ class VideoServerServiceImplTest {
   }
 
   @Nested
+  @DisplayName("Video server down tests")
+  class VideoServerDownTests {
+
+    private VideoServerSession joinUser1(VideoServerMeeting videoServerMeeting) {
+      VideoServerSession videoServerSession =
+          VideoServerSession.create()
+              .userId(user1Id.toString())
+              .queueId(queue1Id.toString())
+              .videoServerMeeting(videoServerMeeting)
+              .connectionId(user1SessionId.toString())
+              .audioHandleId(user1AudioHandleId.toString());
+      videoServerMeeting.videoServerSessions(List.of(videoServerSession));
+      return videoServerSession;
+    }
+
+    @Test
+    void leave_afterTheVideoServerShutDown_forgetsTheSessionWithoutCallingTheVideoServer() {
+      VideoServerSession videoServerSession = joinUser1(createVideoServerMeeting(meeting1Id));
+      when(videoServerMonitor.isShutDown()).thenReturn(true);
+
+      videoServerService.destroyMeetingParticipant(user1Id.toString(), meeting1Id.toString());
+
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerSessionRepository).remove(videoServerSession);
+    }
+
+    @Test
+    void leave_fromAVideoServerThatDoesNotAnswer_keepsTheSession() {
+      joinUser1(createVideoServerMeeting(meeting1Id));
+      when(videoServerClient.sendHandleVideoServerRequest(any(), any(), any()))
+          .thenThrow(new VideoServerException("Something went wrong executing request"));
+
+      String user = user1Id.toString();
+      String meeting = meeting1Id.toString();
+
+      assertThrows(
+          VideoServerException.class,
+          () -> videoServerService.destroyMeetingParticipant(user, meeting));
+
+      verify(videoServerMeetingRepository).getById(meeting);
+      verify(videoServerClient).sendHandleVideoServerRequest(any(), any(), any());
+    }
+
+    @Test
+    void stop_onAVideoServerThatDoesNotAnswer_keepsTheMeeting() {
+      createVideoServerMeeting(meeting1Id);
+      when(videoServerClient.sendAudioBridgeRequest(any(), any(), any()))
+          .thenThrow(new VideoServerException("Something went wrong executing request"));
+
+      String meeting = meeting1Id.toString();
+
+      assertThrows(VideoServerException.class, () -> videoServerService.stopMeeting(meeting));
+
+      verify(videoServerMeetingRepository).getById(meeting);
+      verify(videoServerClient).sendAudioBridgeRequest(any(), any(), any());
+    }
+
+    @Test
+    void stop_afterTheVideoServerShutDown_forgetsTheMeetingWithoutCallingTheVideoServer() {
+      createVideoServerMeeting(meeting1Id);
+      when(videoServerMonitor.isShutDown()).thenReturn(true);
+
+      videoServerService.stopMeeting(meeting1Id.toString());
+
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerMeetingRepository).deleteById(meeting1Id.toString());
+    }
+
+    @Test
+    void leave_fromARestartedVideoServerThatNoLongerHasTheSession_stillForgetsIt() {
+      VideoServerSession videoServerSession = joinUser1(createVideoServerMeeting(meeting1Id));
+      VideoServerResponse noSuchSession = VideoServerResponse.create().status("error");
+      when(videoServerClient.sendHandleVideoServerRequest(any(), any(), any()))
+          .thenReturn(noSuchSession);
+      when(videoServerClient.sendConnectionVideoServerRequest(any(), any()))
+          .thenReturn(noSuchSession);
+
+      videoServerService.destroyMeetingParticipant(user1Id.toString(), meeting1Id.toString());
+
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerClient, times(4)).sendHandleVideoServerRequest(any(), any(), any());
+      verify(videoServerClient).sendConnectionVideoServerRequest(any(), any());
+      verify(videoServerSessionRepository).remove(videoServerSession);
+    }
+
+    @Test
+    void stop_onARestartedVideoServerThatNoLongerHasTheMeeting_stillForgetsIt() {
+      createVideoServerMeeting(meeting1Id);
+      VideoServerResponse noSuchSession = VideoServerResponse.create().status("error");
+      when(videoServerClient.sendAudioBridgeRequest(any(), any(), any()))
+          .thenReturn(AudioBridgeResponse.create().status("error"));
+      when(videoServerClient.sendVideoRoomRequest(any(), any(), any()))
+          .thenReturn(VideoRoomResponse.create().status("error"));
+      when(videoServerClient.sendHandleVideoServerRequest(any(), any(), any()))
+          .thenReturn(noSuchSession);
+      when(videoServerClient.sendConnectionVideoServerRequest(any(), any()))
+          .thenReturn(noSuchSession);
+
+      videoServerService.stopMeeting(meeting1Id.toString());
+
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerClient).sendAudioBridgeRequest(any(), any(), any());
+      verify(videoServerClient).sendVideoRoomRequest(any(), any(), any());
+      verify(videoServerClient, times(2)).sendHandleVideoServerRequest(any(), any(), any());
+      verify(videoServerClient).sendConnectionVideoServerRequest(any(), any());
+      verify(videoServerMeetingRepository).deleteById(meeting1Id.toString());
+    }
+  }
+
+  @Nested
   @DisplayName("Health check tests")
   class HealthCheckTests {
 
@@ -3307,6 +3421,7 @@ class VideoServerServiceImplTest {
             videoServerClient,
             videoServerMeetingRepository,
             videoServerSessionRepository,
+            videoServerMonitor,
             clock);
 
     @Test

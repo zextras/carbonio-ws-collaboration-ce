@@ -4,6 +4,7 @@
 
 package com.zextras.carbonio.chats.it.web.socket;
 
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.mock;
@@ -17,9 +18,9 @@ import com.rabbitmq.client.ConnectionFactory;
 import com.zextras.carbonio.async.model.DomainEvent;
 import com.zextras.carbonio.async.model.EventType;
 import com.zextras.carbonio.chats.core.infrastructure.event.impl.EventDispatcherRabbitMq;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.web.socket.EventListener;
 import com.zextras.carbonio.chats.core.web.socket.EventWebSocketSessions;
-import com.zextras.carbonio.chats.core.web.socket.MessageBrokerVideoserverHealthMonitor;
 import com.zextras.carbonio.chats.core.web.socket.SessionPingManager;
 import com.zextras.carbonio.chats.core.web.socket.versioning.WebsocketVersionMigrator;
 import com.zextras.carbonio.chats.it.extensions.RabbitMqExtension;
@@ -27,6 +28,7 @@ import com.zextras.carbonio.chats.it.tools.RabbitMqBroker;
 import jakarta.servlet.http.HttpSession;
 import jakarta.websocket.RemoteEndpoint;
 import jakarta.websocket.Session;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -56,7 +58,7 @@ class UserEventRoutingIT {
   private record Instance(
       EventWebSocketSessions sessions,
       EventListener listener,
-      MessageBrokerVideoserverHealthMonitor healthMonitor) {}
+      VideoServerMonitor videoServerMonitor) {}
 
   UserEventRoutingIT(RabbitMqBroker broker) {
     this.broker = broker.connectionFactory();
@@ -79,16 +81,15 @@ class UserEventRoutingIT {
 
   private Instance startInstance() throws Exception {
     EventWebSocketSessions sessions = new EventWebSocketSessions(mock(SessionPingManager.class));
-    MessageBrokerVideoserverHealthMonitor healthMonitor =
-        mock(MessageBrokerVideoserverHealthMonitor.class);
+    VideoServerMonitor videoServerMonitor = mock(VideoServerMonitor.class);
     EventListener listener =
         new EventListener(
             broker.newConnection(),
             sessions,
             new WebsocketVersionMigrator(objectMapper),
-            healthMonitor);
+            videoServerMonitor);
     listener.start();
-    return new Instance(sessions, listener, healthMonitor);
+    return new Instance(sessions, listener, videoServerMonitor);
   }
 
   private static RemoteEndpoint.Async connect(Instance instance, String sessionId, String userId) {
@@ -124,8 +125,39 @@ class UserEventRoutingIT {
   void aVideoServerHeartbeat_reachesTheHealthMonitorOfEveryInstance() {
     dispatcher.sendVideoServerHeartbeat("vs-1");
 
-    verify(first.healthMonitor(), timeout(2000)).notifyVideoServerReady("vs-1");
-    verify(second.healthMonitor(), timeout(2000)).notifyVideoServerReady("vs-1");
+    await()
+        .atMost(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> {
+              verify(first.videoServerMonitor()).onHeartbeat("vs-1");
+              verify(second.videoServerMonitor()).onHeartbeat("vs-1");
+            });
+  }
+
+  @Test
+  void aVideoServerShutdown_reachesTheHealthMonitorOfEveryInstance() {
+    dispatcher.sendVideoServerShutdown("vs-1");
+
+    await()
+        .atMost(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> {
+              verify(first.videoServerMonitor()).onShutdown("vs-1");
+              verify(second.videoServerMonitor()).onShutdown("vs-1");
+            });
+  }
+
+  @Test
+  void aVideoServerStartup_reachesTheHealthMonitorOfEveryInstance() {
+    dispatcher.sendVideoServerStarted("vs-1");
+
+    await()
+        .atMost(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> {
+              verify(first.videoServerMonitor()).onStarted("vs-1");
+              verify(second.videoServerMonitor()).onStarted("vs-1");
+            });
   }
 
   @Test

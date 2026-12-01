@@ -1,10 +1,19 @@
+// Generated from the packaged template by carbonio-ws-collaboration-setup and, in the sidecar image,
+// at container start: local edits to this file are overwritten.
+// To change the values, set them in /etc/zextras/service-discover/carbonio-ws-collaboration.env
+// (KEY=value lines; in the sidecar image, container environment variables).
+// Invalid values fall back to the defaults printed at the end of carbonio-ws-collaboration-setup.
+
+{{ $duration := "^([0-9]+(ns|us|ms|s|m|h))+$" -}}
+{{ $check_timeout := "1s" }}{{ if env "CHECK_TIMEOUT" | regexMatch $duration }}{{ $check_timeout = env "CHECK_TIMEOUT" }}{{ end -}}
+{{ $check_interval := "5s" }}{{ if env "CHECK_INTERVAL" | regexMatch $duration }}{{ $check_interval = env "CHECK_INTERVAL" }}{{ end -}}
 services {
   checks = [
     {
       http     = "http://127.78.0.4:10000/health/live"
       method   = "GET"
-      timeout  = "1s"
-      interval = "5s"
+      timeout  = "{{ $check_timeout }}"
+      interval = "{{ $check_interval }}"
     }
   ]
 

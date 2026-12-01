@@ -44,27 +44,10 @@ SPDX-License-Identifier: AGPL-3.0-only
         <module>carbonio-ws-collaboration-boot</module>
     </modules>
 
-    <profiles>
-        <profile>
-            <id>dev</id>
-            <activation>
-                <activeByDefault>true</activeByDefault>
-            </activation>
-            <properties>
-                <changelist>-SNAPSHOT</changelist>
-            </properties>
-        </profile>
-        <profile>
-            <id>prod</id>
-            <properties>
-                <changelist></changelist>
-            </properties>
-        </profile>
-    </profiles>
-
     <properties>
         <!-- Maven CI Friendly properties -->
-        <revision>1.15.6</revision>
+        <revision>1.15.9</revision>
+        <changelist>-1</changelist>
         <!-- Dependencies -->
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
