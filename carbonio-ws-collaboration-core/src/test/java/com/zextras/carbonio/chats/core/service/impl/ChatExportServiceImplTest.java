@@ -98,10 +98,18 @@ class ChatExportServiceImplTest {
                 message(4, U2, "again", "f1")));
 
     assertEquals(
-        "[2026-06-15 08:30:01] " + U1 + ": [one.jpg] first\n"
-            + "[2026-06-15 08:30:02] " + U1 + ": plain\n"
-            + "[2026-06-15 08:30:03] " + U2 + ": [two.pdf] second\n"
-            + "[2026-06-15 08:30:04] " + U2 + ": [one.jpg] again\n",
+        "[2026-06-15 08:30:01] "
+            + U1
+            + ": [one.jpg] first\n"
+            + "[2026-06-15 08:30:02] "
+            + U1
+            + ": plain\n"
+            + "[2026-06-15 08:30:03] "
+            + U2
+            + ": [two.pdf] second\n"
+            + "[2026-06-15 08:30:04] "
+            + U2
+            + ": [one.jpg] again\n",
         result);
     @SuppressWarnings("unchecked")
     ArgumentCaptor<List<String>> ids = ArgumentCaptor.forClass(List.class);
@@ -119,6 +127,11 @@ class ChatExportServiceImplTest {
         export(List.of(message(1, U1, "hello", "f1"), message(2, U1, "gone", "missing")));
 
     assertEquals(
-        "[2026-06-15 08:30:01] " + U1 + ": [one.jpg] hello\n[2026-06-15 08:30:02] " + U1 + ": [] gone\n", result);
+        "[2026-06-15 08:30:01] "
+            + U1
+            + ": [one.jpg] hello\n[2026-06-15 08:30:02] "
+            + U1
+            + ": [] gone\n",
+        result);
   }
 }
