@@ -10,7 +10,6 @@ import com.orbitz.consul.cache.KVCache;
 import com.orbitz.consul.config.CacheConfig;
 import com.orbitz.consul.config.ClientConfig;
 import com.orbitz.consul.model.kv.Value;
-import com.orbitz.consul.option.ImmutableQueryOptions;
 import com.zextras.carbonio.chats.core.config.AppConfig;
 import com.zextras.carbonio.chats.core.config.ConfigContribution;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
@@ -27,18 +26,15 @@ public class ConsulAppConfig extends AppConfig {
 
   private final Consul consulClient;
   private final List<KVCache> kvCacheList;
-  private final String consulToken;
   private final Map<String, String> cache;
   private final Map<String, String> namesMapping;
 
   private boolean loaded = false;
 
-  private ConsulAppConfig(
-      Consul consulClient, String consulToken, Map<String, String> namesMapping) {
+  private ConsulAppConfig(Consul consulClient, Map<String, String> namesMapping) {
     super();
     this.consulClient = consulClient;
     this.kvCacheList = new ArrayList<>();
-    this.consulToken = consulToken;
     this.cache = new HashMap<>();
     this.namesMapping = namesMapping;
 
@@ -62,6 +58,11 @@ public class ConsulAppConfig extends AppConfig {
     return merged;
   }
 
+  /**
+   * Creates a Consul-backed config on top of an existing client. The client must already carry the
+   * ACL token (for instance built with {@link Consul.Builder#withTokenAuth(String)}): this config
+   * never adds it to the requests itself. {@code consulToken} is only checked for presence.
+   */
   public static AppConfig create(
       Consul consulClient, @Nullable String consulToken, Collection<ConfigContribution> catalog) {
     return createWithMappings(consulClient, consulToken, mergeConsulKvMappings(catalog));
@@ -73,7 +74,7 @@ public class ConsulAppConfig extends AppConfig {
       ChatsLogger.warn("Consul token not found");
       return null;
     }
-    return new ConsulAppConfig(consulClient, consulToken, namesMapping);
+    return new ConsulAppConfig(consulClient, namesMapping);
   }
 
   public static AppConfig create(
@@ -82,10 +83,16 @@ public class ConsulAppConfig extends AppConfig {
       @Nullable String consulToken,
       Collection<ConfigContribution> catalog) {
     Map<String, String> namesMapping = mergeConsulKvMappings(catalog);
+    if (consulToken == null) {
+      ChatsLogger.warn("Consul token not found");
+      return null;
+    }
     try {
       return createWithMappings(
           Consul.builder()
               .withUrl(new URL("http", consulHost, consulPort, ""))
+              // X-Consul-Token header: the token query parameter is deprecated by Consul
+              .withTokenAuth(consulToken)
               .withReadTimeoutMillis(CONSUL_CLIENT_READ_TIMEOUT_SECONDS * 1000)
               .withClientConfiguration(
                   new ClientConfig(
@@ -113,10 +120,7 @@ public class ConsulAppConfig extends AppConfig {
               prefix -> {
                 KVCache kvCache =
                     KVCache.newCache(
-                        consulClient.keyValueClient(),
-                        prefix,
-                        CONSUL_CONFIG_WATCH_SECONDS,
-                        ImmutableQueryOptions.builder().token(consulToken).build());
+                        consulClient.keyValueClient(), prefix, CONSUL_CONFIG_WATCH_SECONDS);
                 kvCache.addListener(values -> values.values().forEach(this::addToCache));
                 kvCache.start();
                 kvCacheList.add(kvCache);
@@ -154,7 +158,7 @@ public class ConsulAppConfig extends AppConfig {
           cacheKey ->
               consulClient
                   .keyValueClient()
-                  .getValue(cacheKey, ImmutableQueryOptions.builder().token(consulToken).build())
+                  .getValue(cacheKey)
                   .flatMap(Value::getValueAsString)
                   .orElse(null));
       return Optional.ofNullable(cache.get(consulName))

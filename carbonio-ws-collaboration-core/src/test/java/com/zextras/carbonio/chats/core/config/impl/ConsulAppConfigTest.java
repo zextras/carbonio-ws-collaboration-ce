@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
@@ -26,17 +25,20 @@ import com.orbitz.consul.cache.ConsulCache.Listener;
 import com.orbitz.consul.cache.KVCache;
 import com.orbitz.consul.model.kv.ImmutableValue;
 import com.orbitz.consul.model.kv.Value;
-import com.orbitz.consul.option.ImmutableQueryOptions;
-import com.orbitz.consul.option.QueryOptions;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
 import com.zextras.carbonio.chats.core.config.AppConfig;
 import com.zextras.carbonio.chats.core.config.ConfigContribution;
 import com.zextras.carbonio.chats.core.config.ConfigName;
+import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -77,10 +79,7 @@ class ConsulAppConfigTest {
       KVCache kvCache = mock(KVCache.class);
       try (MockedStatic<KVCache> kvCacheMockedStatic = Mockito.mockStatic(KVCache.class)) {
         kvCacheMockedStatic
-            .when(
-                (Verification)
-                    KVCache.newCache(
-                        eq(keyValueClient), anyString(), eq(10), any(ImmutableQueryOptions.class)))
+            .when((Verification) KVCache.newCache(eq(keyValueClient), anyString(), eq(10)))
             .thenReturn(kvCache);
         ArgumentCaptor<Listener> listenerArgumentCaptor = ArgumentCaptor.forClass(Listener.class);
 
@@ -127,8 +126,7 @@ class ConsulAppConfigTest {
               .lockIndex(0L)
               .flags(0L)
               .build();
-      when(keyValueClient.getValue(
-              eq("carbonio-ws-collaboration-db/db-password"), any(QueryOptions.class)))
+      when(keyValueClient.getValue("carbonio-ws-collaboration-db/db-password"))
           .thenReturn(Optional.of(mockValue));
       appConfig.load();
       Optional<String> configValue;
@@ -140,9 +138,7 @@ class ConsulAppConfigTest {
       assertTrue(configValue.isPresent());
       assertEquals("testpsw", configValue.get());
 
-      verify(keyValueClient, times(1))
-          .getValue(
-              eq("carbonio-ws-collaboration-db/db-password"), any(ImmutableQueryOptions.class));
+      verify(keyValueClient, times(1)).getValue("carbonio-ws-collaboration-db/db-password");
       // 5 KVCache prefixes loaded by load() + 1 direct getValue() call = 6
       verify(consulClient, times(6)).keyValueClient();
     }
@@ -156,9 +152,7 @@ class ConsulAppConfigTest {
       Optional<String> configValue = appConfig.get(String.class, ConfigName.DATABASE_PASSWORD);
       assertTrue(configValue.isEmpty());
 
-      verify(keyValueClient, times(1))
-          .getValue(
-              eq("carbonio-ws-collaboration-db/db-password"), any(ImmutableQueryOptions.class));
+      verify(keyValueClient, times(1)).getValue("carbonio-ws-collaboration-db/db-password");
       verify(consulClient, times(1)).keyValueClient();
       verifyNoMoreInteractions(keyValueClient, consulClient);
     }
@@ -172,9 +166,7 @@ class ConsulAppConfigTest {
       Optional<String> configValue = appConfig.get(String.class, ConfigName.DATABASE_PASSWORD);
       assertTrue(configValue.isEmpty());
 
-      verify(keyValueClient, times(1))
-          .getValue(
-              eq("carbonio-ws-collaboration-db/db-password"), any(ImmutableQueryOptions.class));
+      verify(keyValueClient, times(1)).getValue("carbonio-ws-collaboration-db/db-password");
       verify(consulClient, times(1)).keyValueClient();
       verifyNoMoreInteractions(keyValueClient, consulClient);
     }
@@ -231,6 +223,70 @@ class ConsulAppConfigTest {
     void create_withHost_unreachableConsulReturnsNull() {
       assertNull(
           ConsulAppConfig.create("127.0.0.1", 1, "TOKEN", List.of(new CoreConfigContribution())));
+    }
+  }
+
+  @Nested
+  @DisplayName("Consul ACL token transport tests")
+  class TokenTransportTests {
+
+    private record RecordedRequest(String path, String query, String consulToken) {}
+
+    @Test
+    @DisplayName(
+        "Sends the ACL token in the X-Consul-Token header, never as a token query parameter")
+    void get_sendsTokenAsHeader() throws IOException {
+      List<RecordedRequest> kvRequests = new CopyOnWriteArrayList<>();
+      HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+      server.createContext(
+          "/v1/status/leader", exchange -> respond(exchange, "\"127.0.0.1:8300\""));
+      server.createContext(
+          "/v1/kv/",
+          exchange -> {
+            kvRequests.add(
+                new RecordedRequest(
+                    exchange.getRequestURI().getPath(),
+                    exchange.getRequestURI().getRawQuery(),
+                    exchange.getRequestHeaders().getFirst("X-Consul-Token")));
+            respond(
+                exchange,
+                "[{\"LockIndex\":0,\"Key\":\"carbonio-ws-collaboration-db/db-password\",\"Flags\":0,"
+                    + "\"Value\":\""
+                    + Base64.getEncoder().encodeToString("testpsw".getBytes(StandardCharsets.UTF_8))
+                    + "\",\"CreateIndex\":1,\"ModifyIndex\":1}]");
+          });
+      server.start();
+      try {
+        AppConfig config =
+            ConsulAppConfig.create(
+                "127.0.0.1",
+                server.getAddress().getPort(),
+                "SECRET-TOKEN",
+                List.of(new CoreConfigContribution()));
+        assertNotNull(config);
+
+        Optional<String> password = config.get(String.class, ConfigName.DATABASE_PASSWORD);
+
+        assertEquals(Optional.of("testpsw"), password);
+        assertEquals(1, kvRequests.size());
+        RecordedRequest request = kvRequests.get(0);
+        assertEquals("/v1/kv/carbonio-ws-collaboration-db/db-password", request.path());
+        assertEquals("SECRET-TOKEN", request.consulToken());
+        assertTrue(
+            request.query() == null || !request.query().matches("(^|.*&)token=.*"),
+            "token must not travel as a query parameter, query was: " + request.query());
+      } finally {
+        server.stop(0);
+      }
+    }
+
+    private void respond(HttpExchange exchange, String json) throws IOException {
+      byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+      exchange.getResponseHeaders().add("Content-Type", "application/json");
+      exchange.sendResponseHeaders(200, bytes.length);
+      try (var body = exchange.getResponseBody()) {
+        body.write(bytes);
+      }
     }
   }
 }

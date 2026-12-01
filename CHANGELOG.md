@@ -1,3 +1,15 @@
+## [1.15.9](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.8...v1.15.9) (2026-12-01)
+
+### Bug Fixes
+
+* **config:** send the Consul ACL token as X-Consul-Token header - CO-3611 ([#334](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/334)) ([ffde4e2](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/ffde4e25204985869786ed2348b898ffe02b4fe9))
+
+## [1.15.8](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.7...v1.15.8) (2026-12-01)
+
+### Bug Fixes
+
+* [CO-4921] render the service-discover hcl from a packaged template ([#333](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/333)) ([d36d346](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/d36d346c46e515c4be8106b09474579cb7fbdc23))
+
 ## [1.15.7](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.6...v1.15.7) (2026-11-30)
 
 ## [1.15.6](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.5...v1.15.6) (2026-11-19)
