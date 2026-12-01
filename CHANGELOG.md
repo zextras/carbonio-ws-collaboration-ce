@@ -1,3 +1,9 @@
+## [1.15.10](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.9...v1.15.10) (2026-12-01)
+
+### Bug Fixes
+
+* **events:** recover ws-collaboration on its own when the broker or a video server is down ([#325](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/325)) ([3ca2c6b](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/3ca2c6b1f172fc41f2db8dd8a74e288b923eae3a))
+
 ## [1.15.9](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.8...v1.15.9) (2026-12-01)
 
 ### Bug Fixes
