@@ -1,3 +1,9 @@
+## [1.15.9](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.8...v1.15.9) (2026-12-01)
+
+### Bug Fixes
+
+* **config:** send the Consul ACL token as X-Consul-Token header - CO-3611 ([#334](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/334)) ([ffde4e2](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/ffde4e25204985869786ed2348b898ffe02b4fe9))
+
 ## [1.15.8](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.7...v1.15.8) (2026-12-01)
 
 ### Bug Fixes
