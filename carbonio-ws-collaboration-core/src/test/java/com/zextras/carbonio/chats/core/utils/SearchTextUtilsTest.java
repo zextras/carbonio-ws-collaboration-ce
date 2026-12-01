@@ -27,7 +27,7 @@ class SearchTextUtilsTest {
   void symbolsSplit() {
     assertEquals(List.of("well", "known"), SearchTextUtils.toSearchWords("well-known"));
     assertEquals(List.of("100"), SearchTextUtils.toSearchWords("100%"));
-    assertEquals(List.of("l", "ultimo"), SearchTextUtils.toSearchWords("l'ultimo"));
+    assertEquals(List.of("ultimo"), SearchTextUtils.toSearchWords("l'ultimo"));
     assertEquals(
         List.of("mario", "zextras", "com"), SearchTextUtils.toSearchWords("mario@zextras.com"));
   }
@@ -38,6 +38,28 @@ class SearchTextUtilsTest {
     assertEquals(List.of(), SearchTextUtils.toSearchWords(",.;:-?! %"));
     assertEquals(List.of(), SearchTextUtils.toSearchWords(""));
     assertEquals(List.of(), SearchTextUtils.toSearchWords(null));
+  }
+
+  @Test
+  @DisplayName("Duplicate words are dropped, first appearance wins")
+  void dedupes() {
+    assertEquals(List.of("beta", "alpha"), SearchTextUtils.toSearchWords("Beta alpha BETA alpha"));
+    assertEquals(List.of("a"), SearchTextUtils.toSearchWords("a a a"));
+  }
+
+  @Test
+  @DisplayName("Words contained in another word of the query are dropped")
+  void dropsContainedWords() {
+    assertEquals(List.of("meeting"), SearchTextUtils.toSearchWords("meet meeting eti"));
+    assertEquals(List.of("meeting"), SearchTextUtils.toSearchWords("meeting meet"));
+    assertEquals(List.of("budget", "meeting"), SearchTextUtils.toSearchWords("budget m meeting b"));
+    assertEquals(List.of("abc", "xyz"), SearchTextUtils.toSearchWords("a abc x xyz b c z"));
+  }
+
+  @Test
+  @DisplayName("Words that merely share letters are kept")
+  void keepsUnrelatedWords() {
+    assertEquals(List.of("ab", "ba"), SearchTextUtils.toSearchWords("ab ba"));
   }
 
   @Test

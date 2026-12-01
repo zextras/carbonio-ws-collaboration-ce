@@ -19,8 +19,13 @@ public final class SearchTextUtils {
     if (query == null) {
       return List.of();
     }
-    return Arrays.stream(NON_WORD_RUN.split(query.toLowerCase(Locale.ROOT)))
-        .filter(w -> !w.isEmpty())
+    List<String> distinct =
+        Arrays.stream(NON_WORD_RUN.split(query.toLowerCase(Locale.ROOT)))
+            .filter(w -> !w.isEmpty())
+            .distinct()
+            .toList();
+    return distinct.stream()
+        .filter(w -> distinct.stream().noneMatch(other -> !other.equals(w) && other.contains(w)))
         .toList();
   }
 

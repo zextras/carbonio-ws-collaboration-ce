@@ -140,6 +140,36 @@ class SearchIT {
   }
 
   @Test
+  @DisplayName("Queries mixing short and long words match like each word on its own")
+  void shortAndLongWords() throws Exception {
+    String both = message("a quick meeting about the budget", 1);
+    String noShort = message("meeting budget", 2);
+    String onlyShort = message("a b c", 3);
+    String contained = message("meeting about x", 4);
+
+    assertEquals(List.of(both), found("a q budget meeting"));
+    assertEquals(List.of(contained, both), found("a meeting about"));
+    assertEquals(List.of(contained, noShort, both), found("meeting m e"));
+    assertEquals(List.of(onlyShort, both), found("a b c"));
+    assertEquals(List.of(onlyShort, both), found("c b a a"));
+    assertEquals(List.of(both), found("a b c meeting"));
+    assertEquals(List.of(), found("a b c x"));
+    assertEquals(List.of(contained, both), found("MEETING Meeting a"));
+  }
+
+  @Test
+  @DisplayName("A query with many one-letter words and one word matching nothing is empty")
+  void manyShortWords() throws Exception {
+    message("the quick brown fox", 1);
+    StringBuilder q = new StringBuilder("zzzznomatch");
+    for (char c = 'a'; c <= 'z'; c++) {
+      q.append(' ').append(c);
+    }
+
+    assertEquals(List.of(), found(q.toString()));
+  }
+
+  @Test
   @DisplayName("A percent sign is dropped from the query and never acts as a wildcard")
   void percentIsDropped() throws Exception {
     String thousand = message("1000", 1);

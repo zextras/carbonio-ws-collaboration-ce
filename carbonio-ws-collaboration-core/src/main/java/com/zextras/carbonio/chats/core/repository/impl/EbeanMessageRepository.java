@@ -26,6 +26,8 @@ import java.util.Optional;
 @Singleton
 public class EbeanMessageRepository implements MessageRepository {
 
+  private static final int MIN_TRIGRAM_LENGTH = 3;
+
   private final Database db;
 
   @Inject
@@ -135,18 +137,24 @@ public class EbeanMessageRepository implements MessageRepository {
         .findList();
   }
 
+  private static Query<Message> withWords(Query<Message> query, List<String> words) {
+    for (String word : words) {
+      String column = word.length() < MIN_TRIGRAM_LENGTH ? "(text || '')" : "text";
+      query =
+          query
+              .where()
+              .raw(column + " ILIKE ? ESCAPE '\\'", "%" + SearchTextUtils.escapeLike(word) + "%")
+              .query();
+    }
+    return query;
+  }
+
   @Override
   @Transactional
   public List<Message> searchByText(
       String roomId, List<String> words, OffsetDateTime before, OffsetDateTime after, int limit) {
     Query<Message> query = db.find(Message.class).where().eq("roomId", roomId).query();
-    for (String word : words) {
-      query =
-          query
-              .where()
-              .raw("text ILIKE ? ESCAPE '\\'", "%" + SearchTextUtils.escapeLike(word) + "%")
-              .query();
-    }
+    query = withWords(query, words);
 
     if (before != null) {
       query = query.where().lt("createdAt", before).query();
@@ -168,13 +176,7 @@ public class EbeanMessageRepository implements MessageRepository {
       OffsetDateTime after,
       int limit) {
     Query<Message> query = db.find(Message.class).where().eq("roomId", roomId).query();
-    for (String word : words) {
-      query =
-          query
-              .where()
-              .raw("text ILIKE ? ESCAPE '\\'", "%" + SearchTextUtils.escapeLike(word) + "%")
-              .query();
-    }
+    query = withWords(query, words);
 
     if (before != null && beforeId != null) {
       query = query.where().raw("(created_at, id) < (?,?)", before, beforeId).query();
