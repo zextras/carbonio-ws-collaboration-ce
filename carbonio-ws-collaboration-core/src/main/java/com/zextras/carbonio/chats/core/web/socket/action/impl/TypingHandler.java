@@ -16,7 +16,10 @@ import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.core.service.RoomAccess;
 import com.zextras.carbonio.chats.core.web.socket.action.WsActionHandler;
 import jakarta.websocket.Session;
+import java.time.Clock;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Typing uses a stateless relay model: the backend forwards typing:started and typing:stopped
@@ -32,16 +35,25 @@ import java.util.List;
 @Singleton
 public class TypingHandler implements WsActionHandler {
 
+  static final int MAX_FRAMES_PER_SECOND = 5;
+  static final long MIN_REPEAT_INTERVAL_MS = 1000;
+  private static final String RELAY_STATE_PROPERTY = TypingHandler.class.getName() + ".relay";
+
   private final EventDispatcher eventDispatcher;
   private final RoomAccess roomAccess;
   private final ObjectMapper objectMapper;
+  private final Clock clock;
 
   @Inject
   public TypingHandler(
-      EventDispatcher eventDispatcher, RoomAccess roomAccess, ObjectMapper objectMapper) {
+      EventDispatcher eventDispatcher,
+      RoomAccess roomAccess,
+      ObjectMapper objectMapper,
+      Clock clock) {
     this.eventDispatcher = eventDispatcher;
     this.roomAccess = roomAccess;
     this.objectMapper = objectMapper;
+    this.clock = clock;
   }
 
   @Override
@@ -49,18 +61,22 @@ public class TypingHandler implements WsActionHandler {
     try {
       String roomId = getRequiredText(payload, "roomId");
 
-      List<String> memberIds = roomAccess.getMemberIdsIfMember(roomId, userId);
-      if (memberIds.isEmpty()) {
-        sendError(session, getOptionalText(payload, "requestId"), "ERR_FORBIDDEN", "Not a member");
-        return;
-      }
-
       String status = getOptionalText(payload, "status");
       // Normalise: anything other than "stopped" is treated as "started"
       Typing.StatusEnum normalizedStatus =
           "stopped".equalsIgnoreCase(status)
               ? Typing.StatusEnum.STOPPED
               : Typing.StatusEnum.STARTED;
+
+      if (!relayState(session).accept(roomId + ":" + normalizedStatus, clock.millis())) {
+        return;
+      }
+
+      List<String> memberIds = roomAccess.getMemberIdsIfMember(roomId, userId);
+      if (memberIds.isEmpty()) {
+        sendError(session, getOptionalText(payload, "requestId"), "ERR_FORBIDDEN", "Not a member");
+        return;
+      }
 
       WsEvent event = Typing.create().roomId(roomId).userId(userId).status(normalizedStatus);
 
@@ -85,6 +101,36 @@ public class TypingHandler implements WsActionHandler {
           String.format("Unexpected error in TypingHandler for user '%s'", userId), e);
       sendError(
           session, getOptionalText(payload, "requestId"), "ERR_INTERNAL", "Internal server error");
+    }
+  }
+
+  private RelayState relayState(Session session) {
+    Map<String, Object> properties = session == null ? null : session.getUserProperties();
+    if (properties == null) {
+      return new RelayState();
+    }
+    return (RelayState) properties.computeIfAbsent(RELAY_STATE_PROPERTY, k -> new RelayState());
+  }
+
+  static final class RelayState {
+    private long windowStart;
+    private int framesInWindow;
+    private final Map<String, Long> lastRelay = new HashMap<>();
+
+    synchronized boolean accept(String key, long now) {
+      if (framesInWindow == 0 || now - windowStart >= 1000) {
+        windowStart = now;
+        framesInWindow = 0;
+      }
+      if (++framesInWindow > MAX_FRAMES_PER_SECOND) {
+        return false;
+      }
+      lastRelay.values().removeIf(last -> now - last >= MIN_REPEAT_INTERVAL_MS);
+      if (lastRelay.containsKey(key)) {
+        return false;
+      }
+      lastRelay.put(key, now);
+      return true;
     }
   }
 

@@ -29,6 +29,7 @@ import com.zextras.carbonio.chats.core.service.presence.PresenceService;
 import com.zextras.carbonio.chats.core.web.socket.action.impl.TypingHandler;
 import com.zextras.carbonio.chats.model.TimelineMessageDto;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -203,7 +204,8 @@ class WsEventWireFormatTest {
   void typing_startedAndStoppedAreRelayedToTheOtherMembers() {
     RoomAccess roomAccess = mock(RoomAccess.class);
     when(roomAccess.getMemberIdsIfMember(ROOM, "u1")).thenReturn(List.of("u1", "u2", "u3"));
-    TypingHandler typingHandler = new TypingHandler(dispatcher, roomAccess, objectMapper);
+    TypingHandler typingHandler =
+        new TypingHandler(dispatcher, roomAccess, objectMapper, Clock.systemUTC());
 
     typingHandler.handle("u1", payload("started"), null);
     typingHandler.handle("u1", payload("stopped"), null);
