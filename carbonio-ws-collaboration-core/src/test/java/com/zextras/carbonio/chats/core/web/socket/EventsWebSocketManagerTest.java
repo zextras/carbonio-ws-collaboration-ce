@@ -23,7 +23,6 @@ import com.zextras.carbonio.chats.core.service.presence.WsPresenceManager;
 import com.zextras.carbonio.chats.core.web.socket.action.WsActionRouter;
 import com.zextras.carbonio.chats.core.web.socket.impl.EventsWebSocketManagerImpl;
 import com.zextras.carbonio.chats.core.web.socket.versioning.WebsocketVersionMigrator;
-import jakarta.servlet.http.HttpSession;
 import jakarta.websocket.RemoteEndpoint;
 import jakarta.websocket.Session;
 import java.util.HashMap;
@@ -59,10 +58,8 @@ class EventsWebSocketManagerTest {
 
   @BeforeEach
   void setUp() throws Exception {
-    HttpSession httpSession = mock(HttpSession.class);
-    when(httpSession.getAttribute("userId")).thenReturn(userId);
     Map<String, Object> userProperties = new HashMap<>();
-    userProperties.put(HttpSession.class.getName(), httpSession);
+    userProperties.put(EventWebSocketSessions.USER_ID_PROPERTY, userId);
     session = mock(Session.class);
     remote = mock(RemoteEndpoint.Async.class);
     when(session.getId()).thenReturn(sessionId);

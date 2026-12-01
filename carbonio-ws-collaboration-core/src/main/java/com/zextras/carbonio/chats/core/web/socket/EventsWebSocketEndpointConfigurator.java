@@ -5,6 +5,7 @@
 package com.zextras.carbonio.chats.core.web.socket;
 
 import com.vdurmont.semver4j.Semver;
+import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import jakarta.servlet.http.HttpSession;
 import jakarta.websocket.HandshakeResponse;
 import jakarta.websocket.server.HandshakeRequest;
@@ -17,6 +18,8 @@ import java.util.Map;
 import java.util.Optional;
 
 public class EventsWebSocketEndpointConfigurator extends ServerEndpointConfig.Configurator {
+
+  private static final int HANDSHAKE_SESSION_TTL_SECONDS = 60;
 
   private final EventsWebSocketManager eventsWebSocketManager;
 
@@ -72,7 +75,11 @@ public class EventsWebSocketEndpointConfigurator extends ServerEndpointConfig.Co
   @Override
   public void modifyHandshake(
       ServerEndpointConfig config, HandshakeRequest request, HandshakeResponse response) {
-    HttpSession httpSession = (HttpSession) request.getHttpSession();
-    config.getUserProperties().put(HttpSession.class.getName(), httpSession);
+    if (request.getHttpSession() instanceof HttpSession httpSession) {
+      if (httpSession.getAttribute("userId") instanceof String userId) {
+        config.getUserProperties().put(EventWebSocketSessions.USER_ID_PROPERTY, userId);
+      }
+      httpSession.setMaxInactiveInterval(HANDSHAKE_SESSION_TTL_SECONDS);
+    }
   }
 }

@@ -7,7 +7,6 @@ package com.zextras.carbonio.chats.core.infrastructure.websocket;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
-import jakarta.servlet.http.HttpSession;
 import jakarta.websocket.Session;
 import java.lang.ref.WeakReference;
 import java.util.HashMap;
@@ -19,6 +18,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Singleton
 public class EventWebSocketSessions {
+
+  public static final String USER_ID_PROPERTY = EventWebSocketSessions.class.getName() + ".userId";
 
   private static final String DEFAULT_VERSION = "1.6.0";
 
@@ -34,8 +35,8 @@ public class EventWebSocketSessions {
   }
 
   public static String userIdOf(Session session) {
-    return session.getUserProperties().get(HttpSession.class.getName()) instanceof HttpSession http
-        ? (String) http.getAttribute("userId")
+    return session.getUserProperties().get(USER_ID_PROPERTY) instanceof String userId
+        ? userId
         : null;
   }
 

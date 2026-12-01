@@ -15,7 +15,6 @@ import com.zextras.carbonio.chats.core.repository.WsPresenceRepository;
 import com.zextras.carbonio.chats.core.service.presence.WsPresenceManager;
 import com.zextras.carbonio.chats.it.annotations.ApiIntegrationTest;
 import com.zextras.carbonio.chats.it.tools.ConsulMockServer;
-import jakarta.servlet.http.HttpSession;
 import jakarta.websocket.RemoteEndpoint;
 import java.util.HashMap;
 import java.util.Map;
@@ -61,10 +60,8 @@ class WsPresenceRepairIT {
 
   private void registerOpenSession() {
     JakartaWebSocketSession session = mock(JakartaWebSocketSession.class);
-    HttpSession httpSession = mock(HttpSession.class);
-    when(httpSession.getAttribute("userId")).thenReturn(userId);
     Map<String, Object> userProperties = new HashMap<>();
-    userProperties.put(HttpSession.class.getName(), httpSession);
+    userProperties.put(EventWebSocketSessions.USER_ID_PROPERTY, userId);
     when(session.getUserProperties()).thenReturn(userProperties);
     when(session.getCoreSession()).thenReturn(mock(CoreSession.class));
     when(session.getId()).thenReturn(sessionId);

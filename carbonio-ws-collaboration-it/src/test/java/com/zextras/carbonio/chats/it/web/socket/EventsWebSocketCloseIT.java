@@ -38,6 +38,7 @@ import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.websocket.jakarta.server.config.JakartaWebSocketServletContainerInitializer;
 import org.eclipse.jetty.server.Server;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -143,6 +144,37 @@ class EventsWebSocketCloseIT {
 
     await().atMost(5, SECONDS).until(() -> sessions.get(queueId).isEmpty());
     await().atMost(5, SECONDS).until(() -> wsPresenceRepository.countOnlineByUserId(USER_ID) == 0);
+  }
+
+  @Test
+  @DisplayName("Two connections of the same user are both registered; closing one keeps the other")
+  void twoConnectionsOfTheSameUser_closingOneKeepsTheOther() throws Exception {
+    startServer(
+        new EventsWebSocketManagerImpl(
+            objectMapper,
+            websocketVersionMigrator,
+            cacheVideoServerSession,
+            participantService,
+            wsActionRouter,
+            wsPresenceManager,
+            sessions,
+            healthMonitor));
+    WebSocketClient firstClient = new WebSocketClient();
+    WebSocketClient secondClient = new WebSocketClient();
+    Session first = connect(firstClient);
+    Session second = connect(secondClient);
+    String firstQueueId = awaitQueueId(firstClient);
+    String secondQueueId = awaitQueueId(secondClient);
+    await().atMost(2, SECONDS).until(() -> wsPresenceRepository.countOnlineByUserId(USER_ID) == 2);
+    await().atMost(2, SECONDS).until(() -> sessions.sessionsOf(USER_ID).size() == 2);
+
+    first.close();
+
+    await().atMost(5, SECONDS).until(() -> sessions.get(firstQueueId).isEmpty());
+    await().atMost(5, SECONDS).until(() -> wsPresenceRepository.countOnlineByUserId(USER_ID) == 1);
+    await().atMost(2, SECONDS).until(() -> sessions.sessionsOf(USER_ID).size() == 1);
+    Assertions.assertTrue(sessions.get(secondQueueId).isPresent());
+    Assertions.assertTrue(second.isOpen());
   }
 
   private String awaitQueueId(WebSocketClient client) throws Exception {

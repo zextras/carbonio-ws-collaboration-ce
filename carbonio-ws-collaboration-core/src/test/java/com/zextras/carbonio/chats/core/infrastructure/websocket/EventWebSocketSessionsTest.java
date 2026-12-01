@@ -6,6 +6,7 @@ package com.zextras.carbonio.chats.core.infrastructure.websocket;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -15,7 +16,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
-import jakarta.servlet.http.HttpSession;
 import jakarta.websocket.RemoteEndpoint;
 import jakarta.websocket.Session;
 import java.util.HashMap;
@@ -47,10 +47,8 @@ class EventWebSocketSessionsTest {
   private Session newOpenSession(String id, String userId) {
     Session s = mock(Session.class);
     RemoteEndpoint.Async async = mock(RemoteEndpoint.Async.class);
-    HttpSession httpSession = mock(HttpSession.class);
     Map<String, Object> userProps = new HashMap<>();
-    userProps.put(HttpSession.class.getName(), httpSession);
-    when(httpSession.getAttribute("userId")).thenReturn(userId);
+    userProps.put(EventWebSocketSessions.USER_ID_PROPERTY, userId);
     when(s.getUserProperties()).thenReturn(userProps);
     when(s.getId()).thenReturn(id);
     when(s.isOpen()).thenReturn(true);
@@ -66,6 +64,19 @@ class EventWebSocketSessionsTest {
 
     assertTrue(sessions.isOpen("sid-1"));
     verify(pingManager).start(s);
+  }
+
+  @Test
+  void userIdOf_readsTheUserIdFromTheUserProperties() {
+    assertEquals(USER_A, EventWebSocketSessions.userIdOf(newOpenSession("sid-1", USER_A)));
+  }
+
+  @Test
+  void userIdOf_withoutTheProperty_isNull() {
+    Session s = mock(Session.class);
+    when(s.getUserProperties()).thenReturn(new HashMap<>());
+
+    assertNull(EventWebSocketSessions.userIdOf(s));
   }
 
   @Test

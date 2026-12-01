@@ -37,7 +37,6 @@ import com.zextras.carbonio.chats.core.infrastructure.videoserver.MessageBrokerV
 import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import com.zextras.carbonio.chats.core.infrastructure.websocket.SessionPingManager;
 import com.zextras.carbonio.chats.core.web.socket.versioning.WebsocketVersionMigrator;
-import jakarta.servlet.http.HttpSession;
 import jakarta.websocket.RemoteEndpoint;
 import jakarta.websocket.Session;
 import java.io.IOException;
@@ -82,10 +81,8 @@ class EventListenerTest {
 
   private Session openSession(String id, String userId, String subprotocol) {
     Session session = mock(Session.class);
-    HttpSession httpSession = mock(HttpSession.class);
     Map<String, Object> userProps = new HashMap<>();
-    userProps.put(HttpSession.class.getName(), httpSession);
-    when(httpSession.getAttribute("userId")).thenReturn(userId);
+    userProps.put(EventWebSocketSessions.USER_ID_PROPERTY, userId);
     when(session.getUserProperties()).thenReturn(userProps);
     when(session.getId()).thenReturn(id);
     when(session.isOpen()).thenReturn(true);

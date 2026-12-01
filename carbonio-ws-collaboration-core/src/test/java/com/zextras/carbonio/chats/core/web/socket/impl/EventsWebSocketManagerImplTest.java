@@ -22,7 +22,6 @@ import com.zextras.carbonio.chats.core.service.ParticipantService;
 import com.zextras.carbonio.chats.core.service.presence.WsPresenceManager;
 import com.zextras.carbonio.chats.core.web.socket.action.WsActionRouter;
 import com.zextras.carbonio.chats.core.web.socket.versioning.WebsocketVersionMigrator;
-import jakarta.servlet.http.HttpSession;
 import jakarta.websocket.RemoteEndpoint;
 import jakarta.websocket.Session;
 import java.util.HashMap;
@@ -72,11 +71,9 @@ class EventsWebSocketManagerImplTest {
             healthMonitor);
 
     session = mock(Session.class);
-    HttpSession httpSession = mock(HttpSession.class);
     Map<String, Object> userProps = new HashMap<>();
-    userProps.put(HttpSession.class.getName(), httpSession);
+    userProps.put(EventWebSocketSessions.USER_ID_PROPERTY, SENDER_USER_ID.toString());
     when(session.getUserProperties()).thenReturn(userProps);
-    when(httpSession.getAttribute("userId")).thenReturn(SENDER_USER_ID.toString());
     when(session.isOpen()).thenReturn(true);
     sessionId = UUID.randomUUID();
     when(session.getId()).thenReturn(sessionId.toString());
