@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -29,10 +29,16 @@ import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.Gra
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.StanzaResponse;
 import com.zextras.carbonio.chats.model.ForwardMessageDto;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -61,67 +67,128 @@ class MessageDispatcherMongooseImplTests {
   }
 
   @Nested
-  @DisplayName("addUserToContactsAsync tests")
-  class AddUserToContactsAsyncTests {
+  @DisplayName("addUsersToContactsAsync tests")
+  class AddUsersToContactsAsyncTests {
 
-    private List<String> contacts(int count) {
-      return IntStream.range(0, count).mapToObj(i -> "contact-" + i).toList();
+    private List<String> ids(String prefix, int count) {
+      return IntStream.range(0, count).mapToObj(i -> prefix + i).toList();
+    }
+
+    private record Call(String user, List<String> contacts) {}
+
+    private List<Call> executedCalls() {
+      ArgumentCaptor<GraphQlBody> captor = ArgumentCaptor.forClass(GraphQlBody.class);
+      verify(messageDispatcherClient, atLeast(0)).executeMutation(captor.capture());
+      return captor.getAllValues().stream()
+          .map(
+              body -> {
+                String query = body.getQuery();
+                String user = query.split("user: \\{jid: \"")[1].split("@carbonio")[0];
+                List<String> contacts = new ArrayList<>();
+                Matcher matcher =
+                    Pattern.compile("\\{jid: \"([^@\"]+)@carbonio\"")
+                        .matcher(query.split("contacts: ")[1]);
+                while (matcher.find()) {
+                  contacts.add(matcher.group(1));
+                }
+                return new Call(user, contacts);
+              })
+          .toList();
     }
 
     @Test
-    @DisplayName("Subscribes the user to up to 50 contacts in a single call")
-    void addUserToContactsAsync_singleChunk() {
-      messageDispatcherMongooseImpl.addUserToContactsAsync("room-1", "user-1", contacts(50));
+    @DisplayName("Builds one subscribeToAll call with the user and the contacts")
+    void addUsersToContactsAsync_singleChunkQuery() {
+      messageDispatcherMongooseImpl.addUsersToContactsAsync(
+          "room-1", List.of("user-1"), ids("existing-", 50));
 
       ArgumentCaptor<GraphQlBody> captor = ArgumentCaptor.forClass(GraphQlBody.class);
       verify(messageDispatcherClient, times(1)).executeMutation(captor.capture());
       String query = captor.getValue().getQuery();
       assertTrue(query.contains("subscribeToAll"));
       assertTrue(query.contains("user: {jid: \"user-1@carbonio\", name: \"\", groups: []}"));
-      assertTrue(query.contains("{jid: \"contact-0@carbonio\", name: \"\", groups: []}"));
-      assertTrue(query.contains("{jid: \"contact-49@carbonio\", name: \"\", groups: []}"));
+      assertTrue(query.contains("{jid: \"existing-0@carbonio\", name: \"\", groups: []}"));
+      assertTrue(query.contains("{jid: \"existing-49@carbonio\", name: \"\", groups: []}"));
     }
 
     @Test
-    @DisplayName("Splits the contacts in chunks of at most 50")
-    void addUserToContactsAsync_chunking() {
-      messageDispatcherMongooseImpl.addUserToContactsAsync("room-1", "user-1", contacts(120));
+    @DisplayName("Room creation: every pair of new members is covered exactly once")
+    void addUsersToContactsAsync_creationPairs() {
+      messageDispatcherMongooseImpl.addUsersToContactsAsync(
+          "room-1", List.of("a", "b", "c"), List.of());
 
-      ArgumentCaptor<GraphQlBody> captor = ArgumentCaptor.forClass(GraphQlBody.class);
-      verify(messageDispatcherClient, times(3)).executeMutation(captor.capture());
-      List<Long> contactsPerCall =
-          captor.getAllValues().stream()
-              .map(body -> body.getQuery().split("contacts: ")[1])
-              .map(part -> part.split("jid: ", -1).length - 1L)
-              .toList();
-      assertEquals(List.of(50L, 50L, 20L), contactsPerCall);
+      assertEquals(
+          List.of(new Call("a", List.of("b", "c")), new Call("b", List.of("c"))), executedCalls());
     }
 
     @Test
-    @DisplayName("Does nothing when there are no contacts")
-    void addUserToContactsAsync_noContacts() {
-      messageDispatcherMongooseImpl.addUserToContactsAsync("room-1", "user-1", List.of());
+    @DisplayName(
+        "Member insert: 2 new and 120 existing: first new member 50/50/21, second 50/50/20")
+    void addUsersToContactsAsync_insertChunking() {
+      List<String> existing = ids("e", 120);
+      messageDispatcherMongooseImpl.addUsersToContactsAsync(
+          "room-1", List.of("n0", "n1"), existing);
+
+      List<Call> calls = executedCalls();
+      assertEquals(
+          List.of(50, 50, 21, 50, 50, 20), calls.stream().map(c -> c.contacts().size()).toList());
+      assertEquals(
+          List.of("n0", "n0", "n0", "n1", "n1", "n1"), calls.stream().map(Call::user).toList());
+      List<String> firstUser =
+          calls.subList(0, 3).stream().flatMap(c -> c.contacts().stream()).toList();
+      List<String> secondUser =
+          calls.subList(3, 6).stream().flatMap(c -> c.contacts().stream()).toList();
+      assertEquals(Stream.concat(existing.stream(), Stream.of("n1")).toList(), firstUser);
+      assertEquals(existing, secondUser);
+    }
+
+    @Test
+    @DisplayName("Never subscribes a user to itself and covers each pair once")
+    void addUsersToContactsAsync_noSelfNoDuplicates() {
+      messageDispatcherMongooseImpl.addUsersToContactsAsync(
+          "room-1", ids("n", 4), List.of("e0", "e1"));
+
+      List<Call> calls = executedCalls();
+      Set<Set<String>> pairs = new HashSet<>();
+      for (Call call : calls) {
+        for (String contact : call.contacts()) {
+          assertTrue(!contact.equals(call.user()));
+          assertTrue(pairs.add(Set.of(call.user(), contact)));
+        }
+      }
+      assertEquals(4 * 2 + 6, pairs.size());
+    }
+
+    @Test
+    @DisplayName("Does nothing when there is nobody to subscribe to")
+    void addUsersToContactsAsync_noContacts() {
+      messageDispatcherMongooseImpl.addUsersToContactsAsync("room-1", List.of("a"), List.of());
+      messageDispatcherMongooseImpl.addUsersToContactsAsync("room-1", List.of(), List.of("a"));
 
       verify(messageDispatcherClient, never()).executeMutation(any());
     }
 
     @Test
-    @DisplayName(
-        "A failure of MongooseIM is logged and not propagated, and stops the remaining chunks")
-    void addUserToContactsAsync_failureIsNotPropagated() {
-      doThrow(new RuntimeException("boom")).when(messageDispatcherClient).executeMutation(any());
+    @DisplayName("A failing chunk is not propagated and the remaining chunks and members go on")
+    void addUsersToContactsAsync_failureInMiddleChunkContinues() {
+      when(messageDispatcherClient.executeMutation(any()))
+          .thenReturn(null)
+          .thenThrow(new RuntimeException("boom"))
+          .thenReturn(null);
 
       assertDoesNotThrow(
           () ->
-              messageDispatcherMongooseImpl.addUserToContactsAsync(
-                  "room-1", "user-1", contacts(120)));
+              messageDispatcherMongooseImpl.addUsersToContactsAsync(
+                  "room-1", List.of("n0", "n1"), ids("e", 120)));
 
-      verify(messageDispatcherClient, times(1)).executeMutation(any());
+      assertEquals(
+          List.of(50, 50, 21, 50, 50, 20),
+          executedCalls().stream().map(c -> c.contacts().size()).toList());
     }
 
     @Test
-    @DisplayName("A rejection of the executor is not propagated")
-    void addUserToContactsAsync_rejectedExecution() {
+    @DisplayName("A rejection of the executor is not propagated and nothing is executed")
+    void addUsersToContactsAsync_rejectedExecution() {
       MessageDispatcherMongooseImpl rejecting =
           new MessageDispatcherMongooseImpl(
               messageDispatcherClient,
@@ -129,7 +196,23 @@ class MessageDispatcherMongooseImplTests {
                 throw new RejectedExecutionException("full");
               });
 
-      assertDoesNotThrow(() -> rejecting.addUserToContactsAsync("room-1", "user-1", contacts(2)));
+      assertDoesNotThrow(
+          () -> rejecting.addUsersToContactsAsync("room-1", List.of("a", "b"), List.of()));
+
+      verify(messageDispatcherClient, never()).executeMutation(any());
+    }
+
+    @Test
+    @DisplayName("Enqueues a single task per call")
+    void addUsersToContactsAsync_singleTask() {
+      List<Runnable> tasks = new ArrayList<>();
+      MessageDispatcherMongooseImpl queued =
+          new MessageDispatcherMongooseImpl(messageDispatcherClient, tasks::add);
+
+      queued.addUsersToContactsAsync("room-1", ids("n", 5), ids("e", 5));
+
+      assertEquals(1, tasks.size());
+      verify(messageDispatcherClient, never()).executeMutation(any());
     }
   }
 

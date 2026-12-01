@@ -21,6 +21,7 @@ import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.model.ForwardMessageDto;
 import jakarta.annotation.Nullable;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Executor;
@@ -130,36 +131,50 @@ public class MessageDispatcherMongooseImpl implements MessageDispatcher {
   }
 
   @Override
-  public void addUserToContactsAsync(String roomId, String userId, List<String> contactIds) {
-    if (contactIds.isEmpty()) {
+  public void addUsersToContactsAsync(
+      String roomId, List<String> newMemberIds, List<String> existingMemberIds) {
+    if (newMemberIds.isEmpty() || newMemberIds.size() + existingMemberIds.size() < 2) {
       return;
     }
-    List<String> contacts = List.copyOf(contactIds);
+    List<String> newMembers = List.copyOf(newMemberIds);
+    List<String> existingMembers = List.copyOf(existingMemberIds);
     try {
-      rosterExecutor.execute(() -> subscribeToContacts(roomId, userId, contacts));
+      rosterExecutor.execute(() -> subscribeMembers(roomId, newMembers, existingMembers));
     } catch (RuntimeException e) {
       ChatsLogger.warn(
           String.format(
-              "Roster subscription of user '%s' in room '%s' rejected: %s",
-              userId, roomId, e.getMessage()));
+              "Roster subscription of %d new members in room '%s' rejected: %s",
+              newMembers.size(), roomId, e.getMessage()));
+    }
+  }
+
+  private void subscribeMembers(
+      String roomId, List<String> newMembers, List<String> existingMembers) {
+    for (int i = 0; i < newMembers.size(); i++) {
+      String userId = newMembers.get(i);
+      List<String> laterNewMembers = newMembers.subList(i + 1, newMembers.size());
+      List<String> contactIds = new ArrayList<>(existingMembers.size() + laterNewMembers.size());
+      contactIds.addAll(existingMembers);
+      contactIds.addAll(laterNewMembers);
+      subscribeToContacts(roomId, userId, contactIds);
     }
   }
 
   private void subscribeToContacts(String roomId, String userId, List<String> contactIds) {
-    try {
-      for (int from = 0; from < contactIds.size(); from += MAX_CONTACTS_PER_CALL) {
-        List<String> chunk =
-            contactIds.subList(from, Math.min(from + MAX_CONTACTS_PER_CALL, contactIds.size()));
+    for (int from = 0; from < contactIds.size(); from += MAX_CONTACTS_PER_CALL) {
+      List<String> chunk =
+          contactIds.subList(from, Math.min(from + MAX_CONTACTS_PER_CALL, contactIds.size()));
+      try {
         messageDispatcherClient.executeMutation(
             GraphQlMutation.subscribeToAll(
                 userIdToUserDomain(userId), chunk.stream().map(this::userIdToUserDomain).toList()));
+      } catch (Exception e) {
+        ChatsLogger.error(
+            String.format(
+                "Roster subscription of user '%s' in room '%s' failed for contacts %s",
+                userId, roomId, chunk),
+            e);
       }
-    } catch (Exception e) {
-      ChatsLogger.error(
-          String.format(
-              "Roster subscription of user '%s' with %d contacts in room '%s' failed: %s",
-              userId, contactIds.size(), roomId, contactIds),
-          e);
     }
   }
 

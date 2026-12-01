@@ -131,10 +131,10 @@ public class RoomServiceImpl implements RoomService {
     Room room = initializeRoom(roomCreationFields);
 
     createRoom(room, currentUser, members, true);
-    subscribeMembersToEachOther(room, members);
 
     room.subscriptions(membersService.initRoomSubscriptions(members, room));
     room = roomRepository.insert(room);
+    subscribeMembersToEachOther(room, members);
 
     eventDispatcher.sendToUserExchange(
         room.getSubscriptions().stream().map(Subscription::getUserId).toList(),
@@ -182,15 +182,13 @@ public class RoomServiceImpl implements RoomService {
   }
 
   private void subscribeMembersToEachOther(Room room, List<MemberDto> members) {
-    if (RoomTypeDto.ONE_TO_ONE.equals(room.getType())) {
+    if (!RoomTypeDto.GROUP.equals(room.getType())) {
       return;
     }
-    List<String> memberIds =
-        members.stream().map(MemberDto::getUserId).map(UUID::toString).toList();
-    for (int i = 0; i < memberIds.size() - 1; i++) {
-      messageDispatcher.addUserToContactsAsync(
-          room.getId(), memberIds.get(i), memberIds.subList(i + 1, memberIds.size()));
-    }
+    messageDispatcher.addUsersToContactsAsync(
+        room.getId(),
+        members.stream().map(MemberDto::getUserId).map(UUID::toString).toList(),
+        List.of());
   }
 
   private RoomDto mapRoomToDto(Room room, UserPrincipal currentUser) {

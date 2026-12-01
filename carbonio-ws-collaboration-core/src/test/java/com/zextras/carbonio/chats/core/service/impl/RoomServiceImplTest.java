@@ -16,6 +16,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -551,13 +552,10 @@ class RoomServiceImplTest {
                 true);
         verify(messageDispatcher, times(0)).addUsersToContacts(anyString(), anyString());
         verify(messageDispatcher, times(1))
-            .addUserToContactsAsync(
+            .addUsersToContactsAsync(
                 roomGroup1Id.toString(),
-                user1Id.toString(),
-                List.of(user2Id.toString(), user3Id.toString()));
-        verify(messageDispatcher, times(1))
-            .addUserToContactsAsync(
-                roomGroup1Id.toString(), user2Id.toString(), List.of(user3Id.toString()));
+                List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
+                List.of());
         verifyNoMoreInteractions(messageDispatcher);
       }
 
@@ -642,13 +640,10 @@ class RoomServiceImplTest {
                 true);
         verify(messageDispatcher, times(0)).addUsersToContacts(anyString(), anyString());
         verify(messageDispatcher, times(1))
-            .addUserToContactsAsync(
+            .addUsersToContactsAsync(
                 roomGroup1Id.toString(),
-                user1Id.toString(),
-                List.of(user2Id.toString(), user3Id.toString()));
-        verify(messageDispatcher, times(1))
-            .addUserToContactsAsync(
-                roomGroup1Id.toString(), user2Id.toString(), List.of(user3Id.toString()));
+                List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
+                List.of());
         verifyNoMoreInteractions(messageDispatcher);
       }
 
@@ -691,6 +686,29 @@ class RoomServiceImplTest {
         assertEquals(Status.BAD_REQUEST.getReasonPhrase(), exception.getHttpStatusPhrase());
         assertEquals(
             "Bad Request - Requester can't be invited to the room", exception.getMessage());
+      }
+
+      @Test
+      @DisplayName("If the room insertion fails, no roster subscription is enqueued")
+      void createGroupRoom_testInsertFailureDoesNotSubscribe() {
+        UserPrincipal mockUserPrincipal = UserPrincipal.create(user1Id);
+        when(userService.userExists(any(UUID.class), eq(mockUserPrincipal))).thenReturn(true);
+        when(roomRepository.insert(any(Room.class))).thenThrow(new IllegalStateException("db"));
+
+        RoomCreationFieldsDto creationFields =
+            RoomCreationFieldsDto.create()
+                .name("room1")
+                .description("Room one")
+                .type(RoomTypeDto.GROUP)
+                .members(
+                    List.of(
+                        MemberDto.create().userId(user2Id), MemberDto.create().userId(user3Id)));
+
+        assertThrows(
+            IllegalStateException.class,
+            () -> roomService.createRoom(creationFields, mockUserPrincipal));
+
+        verify(messageDispatcher, never()).addUsersToContactsAsync(any(), any(), any());
       }
 
       @Test
@@ -843,14 +861,7 @@ class RoomServiceImplTest {
                 List.of(user2Id.toString(), user3Id.toString()),
                 true);
         verify(messageDispatcher, times(0)).addUsersToContacts(anyString(), anyString());
-        verify(messageDispatcher, times(1))
-            .addUserToContactsAsync(
-                roomTemporary2Id.toString(),
-                user1Id.toString(),
-                List.of(user2Id.toString(), user3Id.toString()));
-        verify(messageDispatcher, times(1))
-            .addUserToContactsAsync(
-                roomTemporary2Id.toString(), user2Id.toString(), List.of(user3Id.toString()));
+        verify(messageDispatcher, never()).addUsersToContactsAsync(any(), any(), any());
         verifyNoMoreInteractions(messageDispatcher);
       }
     }
@@ -914,6 +925,7 @@ class RoomServiceImplTest {
                 roomOneToOne1Id.toString(), user1Id.toString(), List.of(user2Id.toString()), true);
         verify(messageDispatcher, times(1))
             .addUsersToContacts(user1Id.toString(), user2Id.toString());
+        verify(messageDispatcher, never()).addUsersToContactsAsync(any(), any(), any());
         verifyNoMoreInteractions(messageDispatcher);
       }
 

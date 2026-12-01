@@ -39,6 +39,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Singleton
@@ -106,20 +107,18 @@ public class MembersServiceImpl implements MembersService {
   }
 
   private void subscribeNewMembersToContacts(Room room, List<MemberToInsertDto> membersToInsert) {
-    if (RoomTypeDto.ONE_TO_ONE.equals(room.getType())) {
+    if (!RoomTypeDto.GROUP.equals(room.getType())) {
       return;
     }
     List<String> newMemberIds =
-        membersToInsert.stream().map(member -> member.getUserId().toString()).toList();
-    List<String> allMemberIds =
-        room.getSubscriptions().stream().map(Subscription::getUserId).toList();
-    for (int i = 0; i < newMemberIds.size(); i++) {
-      List<String> alreadyHandled = newMemberIds.subList(0, i + 1);
-      messageDispatcher.addUserToContactsAsync(
-          room.getId(),
-          newMemberIds.get(i),
-          allMemberIds.stream().filter(id -> !alreadyHandled.contains(id)).toList());
-    }
+        membersToInsert.stream().map(member -> member.getUserId().toString()).distinct().toList();
+    Set<String> newMemberIdSet = new HashSet<>(newMemberIds);
+    List<String> existingMemberIds =
+        room.getSubscriptions().stream()
+            .map(Subscription::getUserId)
+            .filter(id -> !newMemberIdSet.contains(id))
+            .toList();
+    messageDispatcher.addUsersToContactsAsync(room.getId(), newMemberIds, existingMemberIds);
   }
 
   private List<UUID> extractUniqueMemberIds(List<MemberToInsertDto> membersToInsert) {
