@@ -76,7 +76,6 @@ public class MessageBrokerVideoserverHealthMonitor {
   public void notifyBrokerDown() {
     synchronized (lock) {
       brokerConnected = false;
-      heartbeats.clear();
       update();
     }
   }

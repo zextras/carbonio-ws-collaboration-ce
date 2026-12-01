@@ -197,9 +197,22 @@ class MessageBrokerVideoserverHealthMonitorTest {
   }
 
   @Test
-  void brokerRecovered_withoutAHeartbeatSinceTheDrop_waitsForTheNextHeartbeat() {
+  void shortBrokerOutage_broadcastsRestoredAtRecovery() {
     monitor.notifyVideoServerReady("janus");
     monitor.notifyBrokerDown();
+    elapse(Duration.ofSeconds(30));
+
+    monitor.notifyBrokerRecovered();
+
+    assertDoesNotThrow(() -> monitor.checkStatus());
+    assertEquals(List.of(RESTORED, DISCONNECTED, RESTORED), broadcastTypes());
+  }
+
+  @Test
+  void brokerOutageLongerThanTheHeartbeatTimeout_waitsForTheNextHeartbeat() {
+    monitor.notifyVideoServerReady("janus");
+    monitor.notifyBrokerDown();
+    elapse(Duration.ofSeconds(61));
 
     monitor.notifyBrokerRecovered();
 
@@ -273,10 +286,22 @@ class MessageBrokerVideoserverHealthMonitorTest {
   }
 
   @Test
-  void brokerDown_makesEveryVideoServerUnavailable() {
+  void brokerDown_makesEveryVideoServerUnavailable_untilRecoveredWithAFreshHeartbeat() {
     monitor.notifyVideoServerReady("vs-1");
 
     monitor.notifyBrokerDown();
+    assertFalse(monitor.isAvailable("vs-1"));
+
+    monitor.notifyBrokerRecovered();
+    assertTrue(monitor.isAvailable("vs-1"));
+  }
+
+  @Test
+  void brokerOutageLongerThanTheHeartbeatTimeout_leavesEveryVideoServerUnavailableAfterRecovery() {
+    monitor.notifyVideoServerReady("vs-1");
+
+    monitor.notifyBrokerDown();
+    elapse(Duration.ofSeconds(61));
     monitor.notifyBrokerRecovered();
 
     assertFalse(monitor.isAvailable("vs-1"));
