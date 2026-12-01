@@ -6,6 +6,8 @@ package com.zextras.carbonio.chats.core.infrastructure.messaging.impl;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.google.inject.name.Named;
+import com.zextras.carbonio.chats.core.config.module.MessagingModule;
 import com.zextras.carbonio.chats.core.data.entity.FileMetadata;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcherClient;
@@ -15,11 +17,13 @@ import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.Sta
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.xmpp.XmppMessageBuilder;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.xmpp.XmppMessageFactory;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.xmpp.XmppMessageFactory.ForwardedAttachmentParams;
+import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.model.ForwardMessageDto;
 import jakarta.annotation.Nullable;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 
 @Singleton
 public class MessageDispatcherMongooseImpl implements MessageDispatcher {
@@ -27,11 +31,17 @@ public class MessageDispatcherMongooseImpl implements MessageDispatcher {
   private static final String DOMAIN = "carbonio";
   private static final String MUC_DOMAIN = "muclight.carbonio";
 
+  static final int MAX_CONTACTS_PER_CALL = 50;
+
   private final MessageDispatcherClient messageDispatcherClient;
+  private final Executor rosterExecutor;
 
   @Inject
-  public MessageDispatcherMongooseImpl(MessageDispatcherClient messageDispatcherClient) {
+  public MessageDispatcherMongooseImpl(
+      MessageDispatcherClient messageDispatcherClient,
+      @Named(MessagingModule.ROSTER_EXECUTOR) Executor rosterExecutor) {
     this.messageDispatcherClient = messageDispatcherClient;
+    this.rosterExecutor = rosterExecutor;
   }
 
   @Override
@@ -117,6 +127,40 @@ public class MessageDispatcherMongooseImpl implements MessageDispatcher {
     messageDispatcherClient.executeMutation(
         GraphQlMutation.setMutualSubscription(
             userIdToUserDomain(user1id), userIdToUserDomain(user2id)));
+  }
+
+  @Override
+  public void addUserToContactsAsync(String roomId, String userId, List<String> contactIds) {
+    if (contactIds.isEmpty()) {
+      return;
+    }
+    List<String> contacts = List.copyOf(contactIds);
+    try {
+      rosterExecutor.execute(() -> subscribeToContacts(roomId, userId, contacts));
+    } catch (RuntimeException e) {
+      ChatsLogger.warn(
+          String.format(
+              "Roster subscription of user '%s' in room '%s' rejected: %s",
+              userId, roomId, e.getMessage()));
+    }
+  }
+
+  private void subscribeToContacts(String roomId, String userId, List<String> contactIds) {
+    try {
+      for (int from = 0; from < contactIds.size(); from += MAX_CONTACTS_PER_CALL) {
+        List<String> chunk =
+            contactIds.subList(from, Math.min(from + MAX_CONTACTS_PER_CALL, contactIds.size()));
+        messageDispatcherClient.executeMutation(
+            GraphQlMutation.subscribeToAll(
+                userIdToUserDomain(userId), chunk.stream().map(this::userIdToUserDomain).toList()));
+      }
+    } catch (Exception e) {
+      ChatsLogger.error(
+          String.format(
+              "Roster subscription of user '%s' with %d contacts in room '%s' failed: %s",
+              userId, contactIds.size(), roomId, contactIds),
+          e);
+    }
   }
 
   @Override

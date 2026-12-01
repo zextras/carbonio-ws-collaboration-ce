@@ -4,7 +4,9 @@
 
 package com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql;
 
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 public class GraphQlMutation {
 
@@ -52,6 +54,22 @@ public class GraphQlMutation {
             + String.format("userB: \"%s\", ", userBJid)
             + "action: CONNECT) } }";
     return GraphQlBody.create(query, "roster", Map.of());
+  }
+
+  public static GraphQlBody subscribeToAll(String userJid, List<String> contactJids) {
+    String query =
+        "mutation roster { roster { subscribeToAll ("
+            + String.format("user: %s, ", contactInput(userJid))
+            + "contacts: ["
+            + contactJids.stream()
+                .map(GraphQlMutation::contactInput)
+                .collect(Collectors.joining(", "))
+            + "]) } }";
+    return GraphQlBody.create(query, "roster", Map.of());
+  }
+
+  private static String contactInput(String jid) {
+    return String.format("{jid: \"%s\", name: \"\", groups: []}", jid);
   }
 
   public static GraphQlBody sendStanza(String stanza) {

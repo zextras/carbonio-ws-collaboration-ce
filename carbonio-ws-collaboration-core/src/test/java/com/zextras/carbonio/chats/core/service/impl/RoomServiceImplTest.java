@@ -550,6 +550,14 @@ class RoomServiceImplTest {
                 List.of(user2Id.toString(), user3Id.toString()),
                 true);
         verify(messageDispatcher, times(0)).addUsersToContacts(anyString(), anyString());
+        verify(messageDispatcher, times(1))
+            .addUserToContactsAsync(
+                roomGroup1Id.toString(),
+                user1Id.toString(),
+                List.of(user2Id.toString(), user3Id.toString()));
+        verify(messageDispatcher, times(1))
+            .addUserToContactsAsync(
+                roomGroup1Id.toString(), user2Id.toString(), List.of(user3Id.toString()));
         verifyNoMoreInteractions(messageDispatcher);
       }
 
@@ -633,6 +641,14 @@ class RoomServiceImplTest {
                 List.of(user2Id.toString(), user3Id.toString()),
                 true);
         verify(messageDispatcher, times(0)).addUsersToContacts(anyString(), anyString());
+        verify(messageDispatcher, times(1))
+            .addUserToContactsAsync(
+                roomGroup1Id.toString(),
+                user1Id.toString(),
+                List.of(user2Id.toString(), user3Id.toString()));
+        verify(messageDispatcher, times(1))
+            .addUserToContactsAsync(
+                roomGroup1Id.toString(), user2Id.toString(), List.of(user3Id.toString()));
         verifyNoMoreInteractions(messageDispatcher);
       }
 
@@ -827,6 +843,14 @@ class RoomServiceImplTest {
                 List.of(user2Id.toString(), user3Id.toString()),
                 true);
         verify(messageDispatcher, times(0)).addUsersToContacts(anyString(), anyString());
+        verify(messageDispatcher, times(1))
+            .addUserToContactsAsync(
+                roomTemporary2Id.toString(),
+                user1Id.toString(),
+                List.of(user2Id.toString(), user3Id.toString()));
+        verify(messageDispatcher, times(1))
+            .addUserToContactsAsync(
+                roomTemporary2Id.toString(), user2Id.toString(), List.of(user3Id.toString()));
         verifyNoMoreInteractions(messageDispatcher);
       }
     }

@@ -314,6 +314,11 @@ class MembersServiceImplTest {
       verify(messageDispatcher, times(1))
           .sendAffiliationMessage(
               roomId.toString(), user1Id.toString(), user2Id.toString(), MessageType.MEMBER_ADDED);
+      verify(messageDispatcher, times(1))
+          .addUserToContactsAsync(
+              roomId.toString(),
+              user2Id.toString(),
+              List.of(user1Id.toString(), user3Id.toString()));
       verify(subscriptionRepository, times(1)).insert(any(Subscription.class));
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
@@ -414,6 +419,11 @@ class MembersServiceImplTest {
       verify(messageDispatcher, times(1))
           .sendAffiliationMessage(
               roomId.toString(), user1Id.toString(), user2Id.toString(), MessageType.MEMBER_ADDED);
+      verify(messageDispatcher, times(1))
+          .addUserToContactsAsync(
+              roomId.toString(),
+              user2Id.toString(),
+              List.of(user1Id.toString(), user3Id.toString()));
 
       ArgumentCaptor<Subscription> subscriptionCaptor = ArgumentCaptor.forClass(Subscription.class);
       verify(subscriptionRepository, times(1)).insert(subscriptionCaptor.capture());
@@ -470,6 +480,11 @@ class MembersServiceImplTest {
       verify(messageDispatcher, times(1))
           .sendAffiliationMessage(
               roomId.toString(), user1Id.toString(), user2Id.toString(), MessageType.MEMBER_ADDED);
+      verify(messageDispatcher, times(1))
+          .addUserToContactsAsync(
+              roomId.toString(),
+              user2Id.toString(),
+              List.of(user1Id.toString(), user3Id.toString()));
 
       ArgumentCaptor<Subscription> subscriptionCaptor = ArgumentCaptor.forClass(Subscription.class);
       verify(subscriptionRepository, times(1)).insert(subscriptionCaptor.capture());
@@ -523,6 +538,11 @@ class MembersServiceImplTest {
       verify(messageDispatcher, times(1))
           .sendAffiliationMessage(
               roomId.toString(), user1Id.toString(), user2Id.toString(), MessageType.MEMBER_ADDED);
+      verify(messageDispatcher, times(1))
+          .addUserToContactsAsync(
+              roomId.toString(),
+              user2Id.toString(),
+              List.of(user1Id.toString(), user3Id.toString()));
 
       ArgumentCaptor<Subscription> subscriptionCaptor = ArgumentCaptor.forClass(Subscription.class);
       verify(subscriptionRepository, times(1)).insert(subscriptionCaptor.capture());
@@ -540,6 +560,53 @@ class MembersServiceImplTest {
                   .roomId(UUID.fromString(room.getId()))
                   .userId(user2Id)
                   .isOwner(false));
+    }
+
+    @Test
+    @DisplayName(
+        "Subscribes each new member to every other member without issuing the same pair twice")
+    void insertRoomMembers_subscribesNewMembersToAllOthers() {
+      Room room = generateRoom(RoomTypeDto.GROUP);
+      UUID user4Id = UUID.randomUUID();
+      room.subscriptions(
+          new ArrayList<>(List.of(Subscription.create(room, user1Id.toString()).owner(true))));
+      UserPrincipal principal = UserPrincipal.create(user1Id);
+
+      when(roomService.getRoomAndValidateUser(roomId, principal, true)).thenReturn(room);
+      when(userService.userExists(any(UUID.class), any(UserPrincipal.class))).thenReturn(true);
+      when(subscriptionRepository.insert(any(Subscription.class)))
+          .thenReturn(
+              Subscription.create(room, user2Id.toString()),
+              Subscription.create(room, user3Id.toString()),
+              Subscription.create(room, user4Id.toString()));
+
+      membersService.insertRoomMembers(
+          roomId,
+          List.of(
+              MemberToInsertDto.create().userId(user2Id).historyCleared(false),
+              MemberToInsertDto.create().userId(user3Id).historyCleared(false),
+              MemberToInsertDto.create().userId(user4Id).historyCleared(false)),
+          principal);
+
+      verify(messageDispatcher, times(1))
+          .addUserToContactsAsync(
+              roomId.toString(),
+              user2Id.toString(),
+              List.of(user1Id.toString(), user3Id.toString(), user4Id.toString()));
+      verify(messageDispatcher, times(1))
+          .addUserToContactsAsync(
+              roomId.toString(),
+              user3Id.toString(),
+              List.of(user1Id.toString(), user4Id.toString()));
+      verify(messageDispatcher, times(1))
+          .addUserToContactsAsync(
+              roomId.toString(), user4Id.toString(), List.of(user1Id.toString()));
+      verify(messageDispatcher, times(3)).addRoomMember(any(), any(), any());
+      verify(messageDispatcher, times(3)).sendAffiliationMessage(any(), any(), any(), any());
+      verify(userService, times(3)).userExists(any(UUID.class), any(UserPrincipal.class));
+      verify(roomService, times(1)).getRoomAndValidateUser(roomId, principal, true);
+      verify(subscriptionRepository, times(3)).insert(any(Subscription.class));
+      verify(eventDispatcher, times(3)).sendToUserExchange(any(List.class), any());
     }
   }
 

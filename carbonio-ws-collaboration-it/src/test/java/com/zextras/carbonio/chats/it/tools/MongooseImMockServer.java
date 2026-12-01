@@ -4,10 +4,15 @@
 
 package com.zextras.carbonio.chats.it.tools;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
 
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.extension.ExtensionContext.Store.CloseableResource;
 import org.mockserver.integration.ClientAndServer;
 import org.mockserver.model.Header;
@@ -15,6 +20,7 @@ import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.model.Parameter;
 import org.mockserver.model.StringBody;
+import org.mockserver.verify.VerificationTimes;
 
 public class MongooseImMockServer extends ClientAndServer implements CloseableResource {
 
@@ -129,6 +135,48 @@ public class MongooseImMockServer extends ClientAndServer implements CloseableRe
     HttpRequest request = getAddUserToContactsRequest(user1id, user2id);
     clear(request);
     when(request).respond(getResponse(success));
+  }
+
+  public HttpRequest getSubscribeToAllRequest(String userId, List<String> contactIds) {
+    String contacts =
+        contactIds.stream()
+            .map(id -> String.format("{jid: \\\"%s@carbonio\\\", name: \\\"\\\", groups: []}", id))
+            .collect(Collectors.joining(", "));
+    return getRequest(
+        "POST",
+        "{\"query\":\"mutation roster { roster { subscribeToAll ("
+            + String.format(
+                "user: {jid: \\\"%s@carbonio\\\", name: \\\"\\\", groups: []}, ", userId)
+            + "contacts: ["
+            + contacts
+            + "]) } }\",\"operationName\":\"roster\",\"variables\":{}}");
+  }
+
+  public void mockSubscribeToAll(String userId, List<String> contactIds, boolean success) {
+    HttpRequest request = getSubscribeToAllRequest(userId, contactIds);
+    clear(request);
+    when(request).respond(getResponse(success));
+  }
+
+  public void verifySubscribeToAll(String userId, List<String> contactIds) {
+    String userPart = String.format("user: {jid: \\\"%s@carbonio\\\"", userId);
+    List<HttpRequest> matching =
+        Arrays.stream(
+                retrieveRecordedRequests(
+                    request().withMethod("POST").withBody(StringBody.subString("subscribeToAll"))))
+            .filter(recorded -> recorded.getBodyAsString().contains(userPart))
+            .toList();
+    assertEquals(1, matching.size(), "subscribeToAll calls for user " + userId);
+    String body = matching.get(0).getBodyAsString();
+    contactIds.forEach(
+        id -> assertTrue(body.contains(String.format("{jid: \\\"%s@carbonio\\\"", id)), id));
+    assertEquals(contactIds.size() + 1, body.split("jid:", -1).length - 1);
+  }
+
+  public void verifyNoSubscribeToAll() {
+    verify(
+        request().withMethod("POST").withBody(StringBody.subString("subscribeToAll")),
+        VerificationTimes.exactly(0));
   }
 
   public HttpRequest getSendStanzaRequest(String xmppMessage) {

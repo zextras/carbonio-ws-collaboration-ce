@@ -131,6 +131,7 @@ public class RoomServiceImpl implements RoomService {
     Room room = initializeRoom(roomCreationFields);
 
     createRoom(room, currentUser, members, true);
+    subscribeMembersToEachOther(room, members);
 
     room.subscriptions(membersService.initRoomSubscriptions(members, room));
     room = roomRepository.insert(room);
@@ -177,6 +178,18 @@ public class RoomServiceImpl implements RoomService {
     if (RoomTypeDto.ONE_TO_ONE.equals(room.getType())) {
       messageDispatcher.addUsersToContacts(
           members.get(0).getUserId().toString(), members.get(1).getUserId().toString());
+    }
+  }
+
+  private void subscribeMembersToEachOther(Room room, List<MemberDto> members) {
+    if (RoomTypeDto.ONE_TO_ONE.equals(room.getType())) {
+      return;
+    }
+    List<String> memberIds =
+        members.stream().map(MemberDto::getUserId).map(UUID::toString).toList();
+    for (int i = 0; i < memberIds.size() - 1; i++) {
+      messageDispatcher.addUserToContactsAsync(
+          room.getId(), memberIds.get(i), memberIds.subList(i + 1, memberIds.size()));
     }
   }
 

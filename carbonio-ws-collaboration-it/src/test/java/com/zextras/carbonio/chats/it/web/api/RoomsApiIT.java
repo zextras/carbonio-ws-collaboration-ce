@@ -373,6 +373,10 @@ public class RoomsApiIT {
                 + "<body/>"
                 + "</message>";
         mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage2, true);
+        mongooseImMockServer.mockSubscribeToAll(
+            user1Id.toString(), List.of(user2Id.toString(), user3Id.toString()), true);
+        mongooseImMockServer.mockSubscribeToAll(
+            user2Id.toString(), List.of(user3Id.toString()), true);
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
           uuid.when(UUID::randomUUID).thenReturn(roomId);
           uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
@@ -392,6 +396,9 @@ public class RoomsApiIT {
         }
         clock.removeFixTime();
         assertEquals(201, response.getStatus());
+        mongooseImMockServer.verifySubscribeToAll(
+            user1Id.toString(), List.of(user2Id.toString(), user3Id.toString()));
+        mongooseImMockServer.verifySubscribeToAll(user2Id.toString(), List.of(user3Id.toString()));
         RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
         assertEquals("testRoom", room.getName());
         assertEquals("Test room", room.getDescription());
@@ -461,6 +468,10 @@ public class RoomsApiIT {
                 + "<body/>"
                 + "</message>";
         mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage2, true);
+        mongooseImMockServer.mockSubscribeToAll(
+            user1Id.toString(), List.of(user2Id.toString(), user3Id.toString()), true);
+        mongooseImMockServer.mockSubscribeToAll(
+            user2Id.toString(), List.of(user3Id.toString()), true);
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
           uuid.when(UUID::randomUUID).thenReturn(roomId);
           uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
@@ -481,6 +492,9 @@ public class RoomsApiIT {
         }
         clock.removeFixTime();
         assertEquals(201, response.getStatus());
+        mongooseImMockServer.verifySubscribeToAll(
+            user1Id.toString(), List.of(user2Id.toString(), user3Id.toString()));
+        mongooseImMockServer.verifySubscribeToAll(user2Id.toString(), List.of(user3Id.toString()));
         RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
         assertEquals("testRoom", room.getName());
         assertEquals("Test room", room.getDescription());
@@ -590,6 +604,10 @@ public class RoomsApiIT {
                 + "<body/>"
                 + "</message>";
         mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage2, true);
+        mongooseImMockServer.mockSubscribeToAll(
+            user1Id.toString(), List.of(user2Id.toString(), user3Id.toString()), true);
+        mongooseImMockServer.mockSubscribeToAll(
+            user2Id.toString(), List.of(user3Id.toString()), true);
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
           uuid.when(UUID::randomUUID).thenReturn(roomId);
           uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
@@ -609,6 +627,9 @@ public class RoomsApiIT {
         }
         clock.removeFixTime();
         assertEquals(201, response.getStatus());
+        mongooseImMockServer.verifySubscribeToAll(
+            user1Id.toString(), List.of(user2Id.toString(), user3Id.toString()));
+        mongooseImMockServer.verifySubscribeToAll(user2Id.toString(), List.of(user3Id.toString()));
         RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
         assertEquals("testRoom", room.getName());
         assertEquals("Test room", room.getDescription());
@@ -678,6 +699,10 @@ public class RoomsApiIT {
                 + "<body/>"
                 + "</message>";
         mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage2, true);
+        mongooseImMockServer.mockSubscribeToAll(
+            user1Id.toString(), List.of(user2Id.toString(), user3Id.toString()), true);
+        mongooseImMockServer.mockSubscribeToAll(
+            user2Id.toString(), List.of(user3Id.toString()), true);
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
           uuid.when(UUID::randomUUID).thenReturn(roomId);
           uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
@@ -698,6 +723,9 @@ public class RoomsApiIT {
         }
         clock.removeFixTime();
         assertEquals(201, response.getStatus());
+        mongooseImMockServer.verifySubscribeToAll(
+            user1Id.toString(), List.of(user2Id.toString(), user3Id.toString()));
+        mongooseImMockServer.verifySubscribeToAll(user2Id.toString(), List.of(user3Id.toString()));
         RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
         assertEquals("testRoom", room.getName());
         assertEquals("Test room", room.getDescription());
@@ -770,6 +798,7 @@ public class RoomsApiIT {
         }
         clock.removeFixTime();
         assertEquals(201, response.getStatus());
+        mongooseImMockServer.verifyNoSubscribeToAll();
         RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
         assertEquals("testRoom", room.getName());
         assertEquals("Test room", room.getDescription());
@@ -834,6 +863,7 @@ public class RoomsApiIT {
         }
         clock.removeFixTime();
         assertEquals(201, response.getStatus());
+        mongooseImMockServer.verifyNoSubscribeToAll();
         RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
         assertNull(room.getName());
         assertNull(room.getDescription());
@@ -2554,12 +2584,16 @@ public class RoomsApiIT {
               + "<body/>"
               + "</message>";
       mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage, true);
+      mongooseImMockServer.mockSubscribeToAll(
+          user4Id.toString(), List.of(user1Id.toString(), user2Id.toString()), true);
       List<MemberToInsertDto> requestMembers =
           List.of(MemberToInsertDto.create().userId(user4Id).historyCleared(false));
       MockHttpResponse response =
           dispatcher.post(url(roomId), getInsertRoomMemberRequestBody(requestMembers), user1Token);
 
       assertEquals(201, response.getStatus());
+      mongooseImMockServer.verifySubscribeToAll(
+          user4Id.toString(), List.of(user1Id.toString(), user2Id.toString()));
       List<MemberInsertedDto> members =
           objectMapper.readValue(response.getContentAsString(), new TypeReference<>() {});
       assertEquals(1, members.size());
@@ -2608,12 +2642,16 @@ public class RoomsApiIT {
               + "<body/>"
               + "</message>";
       mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage, true);
+      mongooseImMockServer.mockSubscribeToAll(
+          user4Id.toString(), List.of(user1Id.toString(), user2Id.toString()), true);
       List<MemberToInsertDto> requestMembers =
           List.of(MemberToInsertDto.create().userId(user4Id).historyCleared(true));
       MockHttpResponse response =
           dispatcher.post(url(roomId), getInsertRoomMemberRequestBody(requestMembers), user1Token);
 
       assertEquals(201, response.getStatus());
+      mongooseImMockServer.verifySubscribeToAll(
+          user4Id.toString(), List.of(user1Id.toString(), user2Id.toString()));
       List<MemberInsertedDto> members =
           objectMapper.readValue(response.getContentAsString(), new TypeReference<>() {});
       assertEquals(1, members.size());

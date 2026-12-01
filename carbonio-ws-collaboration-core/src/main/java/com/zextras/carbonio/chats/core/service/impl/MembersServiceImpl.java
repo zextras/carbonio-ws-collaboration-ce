@@ -101,7 +101,25 @@ public class MembersServiceImpl implements MembersService {
               .type(EventType.ROOM_MEMBER_ADDED)
               .sentDate(OffsetDateTime.now()));
     }
+    subscribeNewMembersToContacts(room, membersToInsert);
     return membersInserted;
+  }
+
+  private void subscribeNewMembersToContacts(Room room, List<MemberToInsertDto> membersToInsert) {
+    if (RoomTypeDto.ONE_TO_ONE.equals(room.getType())) {
+      return;
+    }
+    List<String> newMemberIds =
+        membersToInsert.stream().map(member -> member.getUserId().toString()).toList();
+    List<String> allMemberIds =
+        room.getSubscriptions().stream().map(Subscription::getUserId).toList();
+    for (int i = 0; i < newMemberIds.size(); i++) {
+      List<String> alreadyHandled = newMemberIds.subList(0, i + 1);
+      messageDispatcher.addUserToContactsAsync(
+          room.getId(),
+          newMemberIds.get(i),
+          allMemberIds.stream().filter(id -> !alreadyHandled.contains(id)).toList());
+    }
   }
 
   private List<UUID> extractUniqueMemberIds(List<MemberToInsertDto> membersToInsert) {

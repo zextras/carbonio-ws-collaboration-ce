@@ -110,6 +110,17 @@ public interface MessageDispatcher extends HealthIndicator {
   void addUsersToContacts(String user1id, String user2id);
 
   /**
+   * Asynchronously and on a best-effort basis subscribes a user to the given contacts (mutual
+   * subscription) so that they can see each other's presence. Contacts are processed in chunks;
+   * failures are logged and never propagated to the caller.
+   *
+   * @param roomId room identifier, used for logging
+   * @param userId user identifier
+   * @param contactIds identifiers of the users to subscribe to
+   */
+  void addUserToContactsAsync(String roomId, String userId, List<String> contactIds);
+
+  /**
    * Sends the attachment stanza to MongooseIM.
    *
    * @param roomId room identifier

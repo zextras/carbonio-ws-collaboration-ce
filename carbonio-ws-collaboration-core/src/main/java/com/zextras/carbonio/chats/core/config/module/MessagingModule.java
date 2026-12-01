@@ -31,9 +31,16 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.Base64;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 public class MessagingModule extends AbstractModule {
+
+  public static final String ROSTER_EXECUTOR = "rosterSubscriptionExecutor";
+  private static final int ROSTER_MAX_PENDING_TASKS = 10_000;
 
   @Override
   protected void configure() {
@@ -41,6 +48,19 @@ public class MessagingModule extends AbstractModule {
     bind(EventListener.class);
     bind(MessageDispatcher.class).to(MessageDispatcherMongooseImpl.class);
     bind(MessageBrokerVideoserverHealthMonitor.class);
+  }
+
+  @Singleton
+  @Provides
+  @Named(ROSTER_EXECUTOR)
+  Executor getRosterSubscriptionExecutor() {
+    return new ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<>(ROSTER_MAX_PENDING_TASKS),
+        Thread.ofPlatform().name("wsc-roster-subscription").daemon().factory());
   }
 
   @Singleton

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -78,6 +79,25 @@ class GraphQlMutationTest {
         () -> assertTrue(body.getQuery().contains("userB@carbonio")),
         () -> assertTrue(body.getQuery().contains("setMutualSubscription")),
         () -> assertTrue(body.getQuery().contains("CONNECT")),
+        () -> assertTrue(body.getVariables().isEmpty()));
+  }
+
+  @Test
+  @DisplayName(
+      "subscribeToAll builds a roster mutation with user and contacts, empty names and groups")
+  void subscribeToAll_buildsCorrectBody() {
+    GraphQlBody body =
+        GraphQlMutation.subscribeToAll("u@carbonio", List.of("a@carbonio", "b@carbonio"));
+
+    assertAll(
+        () -> assertEquals("roster", body.getOperationName()),
+        () ->
+            assertEquals(
+                "mutation roster { roster { subscribeToAll ("
+                    + "user: {jid: \"u@carbonio\", name: \"\", groups: []}, "
+                    + "contacts: [{jid: \"a@carbonio\", name: \"\", groups: []}, "
+                    + "{jid: \"b@carbonio\", name: \"\", groups: []}]) } }",
+                body.getQuery()),
         () -> assertTrue(body.getVariables().isEmpty()));
   }
 
