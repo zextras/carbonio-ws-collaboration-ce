@@ -5,6 +5,7 @@ package com.zextras.carbonio.chats.core.service.impl;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.zextras.carbonio.chats.core.data.entity.FileMetadata;
 import com.zextras.carbonio.chats.core.data.entity.Message;
 import com.zextras.carbonio.chats.core.infrastructure.profiling.ProfilingService;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
@@ -25,6 +26,7 @@ import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 @Singleton
@@ -72,16 +74,13 @@ public class ChatExportServiceImpl implements ChatExportService {
           if (batch.isEmpty()) {
             break;
           }
+          Map<String, String> attachmentNames = loadAttachmentNames(batch);
           for (Message m : batch) {
             String senderName =
                 nameCache.computeIfAbsent(m.getSenderId(), id -> resolveName(principal, id));
             String attachmentName = null;
             if (m.getAttachmentId() != null) {
-              attachmentName =
-                  fileMetadataRepository
-                      .getById(m.getAttachmentId())
-                      .map(f -> f.getName())
-                      .orElse("");
+              attachmentName = attachmentNames.getOrDefault(m.getAttachmentId(), "");
             }
             writer.write(
                 formatter.formatLine(
@@ -105,6 +104,18 @@ public class ChatExportServiceImpl implements ChatExportService {
         throw new WebApplicationException("Chat export streaming failed for room " + roomIdStr, e);
       }
     };
+  }
+
+  private Map<String, String> loadAttachmentNames(List<Message> batch) {
+    List<String> ids =
+        batch.stream().map(Message::getAttachmentId).filter(Objects::nonNull).distinct().toList();
+    Map<String, String> names = new HashMap<>();
+    for (FileMetadata file : fileMetadataRepository.getByIds(ids)) {
+      if (file.getName() != null) {
+        names.put(file.getId(), file.getName());
+      }
+    }
+    return names;
   }
 
   /** Resolves a sender display name; falls back to the raw id on miss or error (FE parity). */
