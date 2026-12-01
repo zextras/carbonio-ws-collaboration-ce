@@ -593,6 +593,75 @@ class MembersServiceImplTest {
       verify(subscriptionRepository, times(3)).insert(any(Subscription.class));
       verify(eventDispatcher, times(3)).sendToUserExchange(any(List.class), any());
     }
+
+    @Test
+    @DisplayName(
+        "If inserting member k fails, members 0..k-1 are still enqueued for subscription and the"
+            + " failure is rethrown")
+    void insertRoomMembers_failureAtMemberKStillSubscribesInsertedMembers() {
+      Room room = generateRoom(RoomTypeDto.GROUP);
+      UUID user4Id = UUID.randomUUID();
+      room.subscriptions(
+          new ArrayList<>(List.of(Subscription.create(room, user1Id.toString()).owner(true))));
+      UserPrincipal principal = UserPrincipal.create(user1Id);
+
+      when(roomService.getRoomAndValidateUser(roomId, principal, true)).thenReturn(room);
+      when(userService.userExists(any(UUID.class), any(UserPrincipal.class))).thenReturn(true);
+      when(subscriptionRepository.insert(any(Subscription.class)))
+          .thenReturn(
+              Subscription.create(room, user2Id.toString()),
+              Subscription.create(room, user3Id.toString()))
+          .thenThrow(new RuntimeException("duplicate key"));
+
+      List<MemberToInsertDto> request =
+          List.of(
+              MemberToInsertDto.create().userId(user2Id).historyCleared(false),
+              MemberToInsertDto.create().userId(user3Id).historyCleared(false),
+              MemberToInsertDto.create().userId(user4Id).historyCleared(false));
+      assertThrows(
+          RuntimeException.class,
+          () -> membersService.insertRoomMembers(roomId, request, principal));
+
+      verify(messageDispatcher, times(1))
+          .addUsersToContactsAsync(
+              roomId.toString(),
+              List.of(user2Id.toString(), user3Id.toString()),
+              List.of(user1Id.toString()));
+      verify(roomService, times(1)).getRoomAndValidateUser(roomId, principal, true);
+      verify(userService, times(3)).userExists(any(UUID.class), any(UserPrincipal.class));
+      verify(subscriptionRepository, times(3)).insert(any(Subscription.class));
+      verify(messageDispatcher, times(3)).addRoomMember(any(), any(), any());
+      verify(messageDispatcher, times(3)).sendAffiliationMessage(any(), any(), any(), any());
+      verify(eventDispatcher, times(2)).sendToUserExchange(any(List.class), any());
+    }
+
+    @Test
+    @DisplayName("If the first member fails nothing is enqueued")
+    void insertRoomMembers_failureAtFirstMemberEnqueuesNothing() {
+      Room room = generateRoom(RoomTypeDto.GROUP);
+      room.subscriptions(
+          new ArrayList<>(List.of(Subscription.create(room, user1Id.toString()).owner(true))));
+      UserPrincipal principal = UserPrincipal.create(user1Id);
+
+      when(roomService.getRoomAndValidateUser(roomId, principal, true)).thenReturn(room);
+      when(userService.userExists(any(UUID.class), any(UserPrincipal.class))).thenReturn(true);
+      when(subscriptionRepository.insert(any(Subscription.class)))
+          .thenThrow(new RuntimeException("duplicate key"));
+
+      List<MemberToInsertDto> request =
+          List.of(MemberToInsertDto.create().userId(user2Id).historyCleared(false));
+      assertThrows(
+          RuntimeException.class,
+          () -> membersService.insertRoomMembers(roomId, request, principal));
+
+      verify(messageDispatcher, never()).addUsersToContactsAsync(any(), any(), any());
+      verify(roomService, times(1)).getRoomAndValidateUser(roomId, principal, true);
+      verify(userService, times(1)).userExists(any(UUID.class), any(UserPrincipal.class));
+      verify(subscriptionRepository, times(1)).insert(any(Subscription.class));
+      verify(messageDispatcher, times(1)).addRoomMember(any(), any(), any());
+      verify(messageDispatcher, times(1)).sendAffiliationMessage(any(), any(), any(), any());
+      verify(eventDispatcher, times(0)).sendToUserExchange(any(List.class), any());
+    }
   }
 
   @Nested

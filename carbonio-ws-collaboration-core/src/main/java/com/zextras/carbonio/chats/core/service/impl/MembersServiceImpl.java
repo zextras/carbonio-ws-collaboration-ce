@@ -88,30 +88,34 @@ public class MembersServiceImpl implements MembersService {
 
     OffsetDateTime currentDateTime = OffsetDateTime.now();
     List<MemberInsertedDto> membersInserted = new ArrayList<>();
-    for (MemberToInsertDto member : membersToInsert) {
-      addMemberToRoom(member.getUserId().toString(), room, currentUser.getId());
-      MemberInsertedDto memberInsertedDto = processRoomSubscription(room, member, currentDateTime);
+    try {
+      for (MemberToInsertDto member : membersToInsert) {
+        addMemberToRoom(member.getUserId().toString(), room, currentUser.getId());
+        MemberInsertedDto memberInsertedDto =
+            processRoomSubscription(room, member, currentDateTime);
 
-      membersInserted.add(memberInsertedDto);
-      eventDispatcher.sendToUserExchange(
-          room.getSubscriptions().stream().map(Subscription::getUserId).toList(),
-          RoomMemberAdded.create()
-              .roomId(UUID.fromString(room.getId()))
-              .userId(member.getUserId())
-              .isOwner(member.isOwner())
-              .type(EventType.ROOM_MEMBER_ADDED)
-              .sentDate(OffsetDateTime.now()));
+        membersInserted.add(memberInsertedDto);
+        eventDispatcher.sendToUserExchange(
+            room.getSubscriptions().stream().map(Subscription::getUserId).toList(),
+            RoomMemberAdded.create()
+                .roomId(UUID.fromString(room.getId()))
+                .userId(member.getUserId())
+                .isOwner(member.isOwner())
+                .type(EventType.ROOM_MEMBER_ADDED)
+                .sentDate(OffsetDateTime.now()));
+      }
+    } finally {
+      subscribeNewMembersToContacts(room, membersInserted);
     }
-    subscribeNewMembersToContacts(room, membersToInsert);
     return membersInserted;
   }
 
-  private void subscribeNewMembersToContacts(Room room, List<MemberToInsertDto> membersToInsert) {
-    if (!RoomTypeDto.GROUP.equals(room.getType())) {
+  private void subscribeNewMembersToContacts(Room room, List<MemberInsertedDto> membersInserted) {
+    if (!RoomTypeDto.GROUP.equals(room.getType()) || membersInserted.isEmpty()) {
       return;
     }
     List<String> newMemberIds =
-        membersToInsert.stream().map(member -> member.getUserId().toString()).distinct().toList();
+        membersInserted.stream().map(member -> member.getUserId().toString()).distinct().toList();
     Set<String> newMemberIdSet = new HashSet<>(newMemberIds);
     List<String> existingMemberIds =
         room.getSubscriptions().stream()

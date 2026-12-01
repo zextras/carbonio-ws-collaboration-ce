@@ -32,7 +32,7 @@ public class MessageDispatcherMongooseImpl implements MessageDispatcher {
   private static final String DOMAIN = "carbonio";
   private static final String MUC_DOMAIN = "muclight.carbonio";
 
-  static final int MAX_CONTACTS_PER_CALL = 50;
+  static final int MAX_CONTACTS_PER_CALL = 20;
 
   private final MessageDispatcherClient messageDispatcherClient;
   private final Executor rosterExecutor;
@@ -139,7 +139,7 @@ public class MessageDispatcherMongooseImpl implements MessageDispatcher {
     List<String> newMembers = List.copyOf(newMemberIds);
     List<String> existingMembers = List.copyOf(existingMemberIds);
     try {
-      rosterExecutor.execute(() -> subscribeMembers(roomId, newMembers, existingMembers));
+      rosterExecutor.execute(() -> subscribeChunk(roomId, newMembers, existingMembers, 0, 0));
     } catch (RuntimeException e) {
       ChatsLogger.warn(
           String.format(
@@ -148,33 +148,68 @@ public class MessageDispatcherMongooseImpl implements MessageDispatcher {
     }
   }
 
-  private void subscribeMembers(
-      String roomId, List<String> newMembers, List<String> existingMembers) {
-    for (int i = 0; i < newMembers.size(); i++) {
-      String userId = newMembers.get(i);
-      List<String> laterNewMembers = newMembers.subList(i + 1, newMembers.size());
-      List<String> contactIds = new ArrayList<>(existingMembers.size() + laterNewMembers.size());
-      contactIds.addAll(existingMembers);
-      contactIds.addAll(laterNewMembers);
-      subscribeToContacts(roomId, userId, contactIds);
-    }
+  private int contactsCount(List<String> newMembers, List<String> existingMembers, int member) {
+    return existingMembers.size() + newMembers.size() - member - 1;
   }
 
-  private void subscribeToContacts(String roomId, String userId, List<String> contactIds) {
-    for (int from = 0; from < contactIds.size(); from += MAX_CONTACTS_PER_CALL) {
-      List<String> chunk =
-          contactIds.subList(from, Math.min(from + MAX_CONTACTS_PER_CALL, contactIds.size()));
-      try {
-        messageDispatcherClient.executeMutation(
-            GraphQlMutation.subscribeToAll(
-                userIdToUserDomain(userId), chunk.stream().map(this::userIdToUserDomain).toList()));
-      } catch (Exception e) {
-        ChatsLogger.error(
-            String.format(
-                "Roster subscription of user '%s' in room '%s' failed for contacts %s",
-                userId, roomId, chunk),
-            e);
+  private String contactAt(
+      List<String> newMembers, List<String> existingMembers, int member, int index) {
+    return index < existingMembers.size()
+        ? existingMembers.get(index)
+        : newMembers.get(member + 1 + index - existingMembers.size());
+  }
+
+  private void subscribeChunk(
+      String roomId,
+      List<String> newMembers,
+      List<String> existingMembers,
+      int member,
+      int offset) {
+    int total = contactsCount(newMembers, existingMembers, member);
+    int end = Math.min(offset + MAX_CONTACTS_PER_CALL, total);
+    List<String> chunk = new ArrayList<>(end - offset);
+    for (int index = offset; index < end; index++) {
+      chunk.add(userIdToUserDomain(contactAt(newMembers, existingMembers, member, index)));
+    }
+    String userId = newMembers.get(member);
+    try {
+      messageDispatcherClient.executeMutation(
+          GraphQlMutation.subscribeToAll(userIdToUserDomain(userId), chunk));
+    } catch (Exception e) {
+      ChatsLogger.error(
+          String.format(
+              "Roster subscription of user '%s' in room '%s' failed for contacts %s",
+              userId, roomId, chunk),
+          e);
+    }
+
+    int nextMember = member;
+    int nextOffset = end;
+    while (nextMember < newMembers.size()
+        && nextOffset >= contactsCount(newMembers, existingMembers, nextMember)) {
+      nextMember++;
+      nextOffset = 0;
+    }
+    if (nextMember >= newMembers.size()) {
+      return;
+    }
+    int continuationMember = nextMember;
+    int continuationOffset = nextOffset;
+    try {
+      rosterExecutor.execute(
+          () ->
+              subscribeChunk(
+                  roomId, newMembers, existingMembers, continuationMember, continuationOffset));
+    } catch (RuntimeException e) {
+      long dropped = contactsCount(newMembers, existingMembers, continuationMember) - nextOffset;
+      for (int m = continuationMember + 1; m < newMembers.size(); m++) {
+        dropped += contactsCount(newMembers, existingMembers, m);
       }
+      ChatsLogger.warn(
+          String.format(
+              "Roster subscription continuation in room '%s' rejected: dropped %d subscriptions"
+                  + " starting from member %d of %d (%s)",
+              roomId, dropped, continuationMember, newMembers.size(), e.getMessage()));
     }
   }
 

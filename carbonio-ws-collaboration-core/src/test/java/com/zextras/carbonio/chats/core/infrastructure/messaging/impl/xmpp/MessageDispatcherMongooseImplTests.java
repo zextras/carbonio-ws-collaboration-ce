@@ -29,7 +29,10 @@ import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.Gra
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.StanzaResponse;
 import com.zextras.carbonio.chats.model.ForwardMessageDto;
 import java.time.OffsetDateTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -100,7 +103,7 @@ class MessageDispatcherMongooseImplTests {
     @DisplayName("Builds one subscribeToAll call with the user and the contacts")
     void addUsersToContactsAsync_singleChunkQuery() {
       messageDispatcherMongooseImpl.addUsersToContactsAsync(
-          "room-1", List.of("user-1"), ids("existing-", 50));
+          "room-1", List.of("user-1"), ids("existing-", 20));
 
       ArgumentCaptor<GraphQlBody> captor = ArgumentCaptor.forClass(GraphQlBody.class);
       verify(messageDispatcherClient, times(1)).executeMutation(captor.capture());
@@ -108,7 +111,7 @@ class MessageDispatcherMongooseImplTests {
       assertTrue(query.contains("subscribeToAll"));
       assertTrue(query.contains("user: {jid: \"user-1@carbonio\", name: \"\", groups: []}"));
       assertTrue(query.contains("{jid: \"existing-0@carbonio\", name: \"\", groups: []}"));
-      assertTrue(query.contains("{jid: \"existing-49@carbonio\", name: \"\", groups: []}"));
+      assertTrue(query.contains("{jid: \"existing-19@carbonio\", name: \"\", groups: []}"));
     }
 
     @Test
@@ -122,8 +125,7 @@ class MessageDispatcherMongooseImplTests {
     }
 
     @Test
-    @DisplayName(
-        "Member insert: 2 new and 120 existing: first new member 50/50/21, second 50/50/20")
+    @DisplayName("Member insert: 2 new and 120 existing: first new member 6x20 plus 1, second 6x20")
     void addUsersToContactsAsync_insertChunking() {
       List<String> existing = ids("e", 120);
       messageDispatcherMongooseImpl.addUsersToContactsAsync(
@@ -131,13 +133,17 @@ class MessageDispatcherMongooseImplTests {
 
       List<Call> calls = executedCalls();
       assertEquals(
-          List.of(50, 50, 21, 50, 50, 20), calls.stream().map(c -> c.contacts().size()).toList());
+          List.of(20, 20, 20, 20, 20, 20, 1, 20, 20, 20, 20, 20, 20),
+          calls.stream().map(c -> c.contacts().size()).toList());
       assertEquals(
-          List.of("n0", "n0", "n0", "n1", "n1", "n1"), calls.stream().map(Call::user).toList());
+          Stream.concat(
+                  Collections.nCopies(7, "n0").stream(), Collections.nCopies(6, "n1").stream())
+              .toList(),
+          calls.stream().map(Call::user).toList());
       List<String> firstUser =
-          calls.subList(0, 3).stream().flatMap(c -> c.contacts().stream()).toList();
+          calls.subList(0, 7).stream().flatMap(c -> c.contacts().stream()).toList();
       List<String> secondUser =
-          calls.subList(3, 6).stream().flatMap(c -> c.contacts().stream()).toList();
+          calls.subList(7, 13).stream().flatMap(c -> c.contacts().stream()).toList();
       assertEquals(Stream.concat(existing.stream(), Stream.of("n1")).toList(), firstUser);
       assertEquals(existing, secondUser);
     }
@@ -182,12 +188,12 @@ class MessageDispatcherMongooseImplTests {
                   "room-1", List.of("n0", "n1"), ids("e", 120)));
 
       assertEquals(
-          List.of(50, 50, 21, 50, 50, 20),
+          List.of(20, 20, 20, 20, 20, 20, 1, 20, 20, 20, 20, 20, 20),
           executedCalls().stream().map(c -> c.contacts().size()).toList());
     }
 
     @Test
-    @DisplayName("A rejection of the executor is not propagated and nothing is executed")
+    @DisplayName("A rejection of the first task is not propagated and nothing is executed")
     void addUsersToContactsAsync_rejectedExecution() {
       MessageDispatcherMongooseImpl rejecting =
           new MessageDispatcherMongooseImpl(
@@ -202,17 +208,134 @@ class MessageDispatcherMongooseImplTests {
       verify(messageDispatcherClient, never()).executeMutation(any());
     }
 
+    private MessageDispatcherMongooseImpl queuedImpl(Deque<Runnable> queue) {
+      return new MessageDispatcherMongooseImpl(messageDispatcherClient, queue::addLast);
+    }
+
     @Test
-    @DisplayName("Enqueues a single task per call")
+    @DisplayName("Enqueues a single task per call and executes nothing until it runs")
     void addUsersToContactsAsync_singleTask() {
-      List<Runnable> tasks = new ArrayList<>();
-      MessageDispatcherMongooseImpl queued =
-          new MessageDispatcherMongooseImpl(messageDispatcherClient, tasks::add);
+      Deque<Runnable> queue = new ArrayDeque<>();
 
-      queued.addUsersToContactsAsync("room-1", ids("n", 5), ids("e", 5));
+      queuedImpl(queue).addUsersToContactsAsync("room-1", ids("n", 5), ids("e", 5));
 
-      assertEquals(1, tasks.size());
+      assertEquals(1, queue.size());
       verify(messageDispatcherClient, never()).executeMutation(any());
+    }
+
+    @Test
+    @DisplayName("Chunk boundaries: 19, 20 and 21 contacts need 1, 1 and 2 calls")
+    void addUsersToContactsAsync_chunkBoundaries() {
+      for (int contacts : List.of(19, 20, 21, 40, 41)) {
+        org.mockito.Mockito.clearInvocations(messageDispatcherClient);
+        messageDispatcherMongooseImpl.addUsersToContactsAsync(
+            "room-1", List.of("n"), ids("e", contacts));
+        assertEquals(
+            (contacts + 19) / 20, executedCalls().size(), "calls for " + contacts + " contacts");
+        assertTrue(executedCalls().stream().allMatch(c -> c.contacts().size() <= 20));
+      }
+    }
+
+    @Test
+    @DisplayName(
+        "Each task performs exactly one chunk and re-submits a continuation while work remains")
+    void addUsersToContactsAsync_oneChunkPerTask() {
+      Deque<Runnable> queue = new ArrayDeque<>();
+      queuedImpl(queue).addUsersToContactsAsync("room-1", List.of("n"), ids("e", 45));
+
+      int[] expectedSizes = {20, 20, 5};
+      for (int step = 0; step < expectedSizes.length; step++) {
+        assertEquals(1, queue.size());
+        queue.pollFirst().run();
+        assertEquals(step + 1, executedCalls().size());
+        assertEquals(expectedSizes[step], executedCalls().get(step).contacts().size());
+      }
+      assertTrue(queue.isEmpty());
+    }
+
+    @Test
+    @DisplayName("Two concurrent events take turns chunk by chunk")
+    void addUsersToContactsAsync_twoEventsInterleave() {
+      Deque<Runnable> queue = new ArrayDeque<>();
+      MessageDispatcherMongooseImpl queued = queuedImpl(queue);
+      queued.addUsersToContactsAsync("room-A", List.of("a"), ids("ea", 60));
+      queued.addUsersToContactsAsync("room-B", List.of("b"), ids("eb", 40));
+
+      while (!queue.isEmpty()) {
+        queue.pollFirst().run();
+      }
+
+      assertEquals(
+          List.of("a", "b", "a", "b", "a"), executedCalls().stream().map(Call::user).toList());
+      assertEquals(
+          List.of(20, 20, 20, 20, 20),
+          executedCalls().stream().map(c -> c.contacts().size()).toList());
+    }
+
+    @Test
+    @DisplayName("A chunk failing in a task does not stop the continuation chunks")
+    void addUsersToContactsAsync_failedChunkDoesNotStopContinuations() {
+      when(messageDispatcherClient.executeMutation(any()))
+          .thenThrow(new RuntimeException("boom"))
+          .thenReturn(null);
+      Deque<Runnable> queue = new ArrayDeque<>();
+      queuedImpl(queue).addUsersToContactsAsync("room-1", List.of("n"), ids("e", 45));
+
+      while (!queue.isEmpty()) {
+        assertDoesNotThrow(() -> queue.pollFirst().run());
+      }
+
+      assertEquals(3, executedCalls().size());
+    }
+
+    @Test
+    @DisplayName("A rejected continuation is logged and drops only that event's remaining work")
+    void addUsersToContactsAsync_rejectedContinuation() {
+      Deque<Runnable> queue = new ArrayDeque<>();
+      boolean[] full = {false};
+      MessageDispatcherMongooseImpl queued =
+          new MessageDispatcherMongooseImpl(
+              messageDispatcherClient,
+              task -> {
+                if (full[0]) {
+                  throw new RejectedExecutionException("full");
+                }
+                queue.addLast(task);
+              });
+      queued.addUsersToContactsAsync("room-A", List.of("a"), ids("ea", 60));
+      full[0] = true;
+      queue.pollFirst().run();
+      assertTrue(queue.isEmpty());
+      assertEquals(1, executedCalls().size());
+
+      full[0] = false;
+      queued.addUsersToContactsAsync("room-B", List.of("b"), ids("eb", 25));
+      while (!queue.isEmpty()) {
+        queue.pollFirst().run();
+      }
+
+      assertEquals(List.of("a", "b", "b"), executedCalls().stream().map(Call::user).toList());
+    }
+
+    @Test
+    @DisplayName("Interleaved execution covers every pair exactly once, without self pairs")
+    void addUsersToContactsAsync_interleavedPairCoverage() {
+      Deque<Runnable> queue = new ArrayDeque<>();
+      MessageDispatcherMongooseImpl queued = queuedImpl(queue);
+      queued.addUsersToContactsAsync("room-A", ids("a", 30), ids("x", 25));
+      queued.addUsersToContactsAsync("room-B", ids("b", 3), List.of());
+      while (!queue.isEmpty()) {
+        queue.pollFirst().run();
+      }
+
+      Set<Set<String>> pairs = new HashSet<>();
+      for (Call call : executedCalls()) {
+        for (String contact : call.contacts()) {
+          assertTrue(!contact.equals(call.user()));
+          assertTrue(pairs.add(Set.of(call.user(), contact)));
+        }
+      }
+      assertEquals(30 * 25 + 30 * 29 / 2 + 3, pairs.size());
     }
   }
 
