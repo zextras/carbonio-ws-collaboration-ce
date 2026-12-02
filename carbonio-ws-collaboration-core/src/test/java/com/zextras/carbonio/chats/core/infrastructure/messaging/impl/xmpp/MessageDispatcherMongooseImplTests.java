@@ -7,6 +7,7 @@ package com.zextras.carbonio.chats.core.infrastructure.messaging.impl.xmpp;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -158,7 +159,7 @@ class MessageDispatcherMongooseImplTests {
       Set<Set<String>> pairs = new HashSet<>();
       for (Call call : calls) {
         for (String contact : call.contacts()) {
-          assertTrue(!contact.equals(call.user()));
+          assertNotEquals(call.user(), contact);
           assertTrue(pairs.add(Set.of(call.user(), contact)));
         }
       }
@@ -331,7 +332,7 @@ class MessageDispatcherMongooseImplTests {
       Set<Set<String>> pairs = new HashSet<>();
       for (Call call : executedCalls()) {
         for (String contact : call.contacts()) {
-          assertTrue(!contact.equals(call.user()));
+          assertNotEquals(call.user(), contact);
           assertTrue(pairs.add(Set.of(call.user(), contact)));
         }
       }

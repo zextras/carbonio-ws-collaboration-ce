@@ -201,7 +201,8 @@ public class MessageDispatcherMongooseImpl implements MessageDispatcher {
               subscribeChunk(
                   roomId, newMembers, existingMembers, continuationMember, continuationOffset));
     } catch (RuntimeException e) {
-      long dropped = contactsCount(newMembers, existingMembers, continuationMember) - nextOffset;
+      long dropped =
+          (long) contactsCount(newMembers, existingMembers, continuationMember) - nextOffset;
       for (int m = continuationMember + 1; m < newMembers.size(); m++) {
         dropped += contactsCount(newMembers, existingMembers, m);
       }

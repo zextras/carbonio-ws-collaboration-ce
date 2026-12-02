@@ -59,7 +59,9 @@ public class GraphQlMutation {
   public static GraphQlBody subscribeToAll(String userJid, List<String> contactJids) {
     String query =
         "mutation roster { roster { subscribeToAll ("
-            + String.format("user: %s, ", contactInput(userJid))
+            + "user: "
+            + contactInput(userJid)
+            + ", "
             + "contacts: ["
             + contactJids.stream()
                 .map(GraphQlMutation::contactInput)
