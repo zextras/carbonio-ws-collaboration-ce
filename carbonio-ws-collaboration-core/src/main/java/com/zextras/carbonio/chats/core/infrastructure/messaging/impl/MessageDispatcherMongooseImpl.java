@@ -7,7 +7,7 @@ package com.zextras.carbonio.chats.core.infrastructure.messaging.impl;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.zextras.carbonio.chats.core.data.entity.FileMetadata;
-import com.zextras.carbonio.chats.core.exception.MessageDispatcherException;
+import com.zextras.carbonio.chats.core.exception.MessageDispatcherGraphQlException;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcherClient;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageType;
@@ -106,8 +106,8 @@ public class MessageDispatcherMongooseImpl implements MessageDispatcher {
     try {
       messageDispatcherClient.executeMutation(
           GraphQlMutation.kickUser(roomIdToRoomDomain(roomId), userIdToUserDomain(userIdToRemove)));
-    } catch (MessageDispatcherException e) {
-      List<String> codes = e.getGraphQlErrorCodes();
+    } catch (MessageDispatcherGraphQlException e) {
+      List<String> codes = e.getErrorCodes();
       if (codes.isEmpty() || !ALREADY_REMOVED_ERROR_CODES.containsAll(codes)) {
         throw e;
       }

@@ -7,7 +7,6 @@ package com.zextras.carbonio.chats.core.exception;
 import com.zextras.carbonio.chats.core.infrastructure.DependencyType;
 import java.io.Serial;
 import java.io.Serializable;
-import java.util.List;
 
 public class MessageDispatcherException extends DependencyException implements Serializable {
 
@@ -15,36 +14,28 @@ public class MessageDispatcherException extends DependencyException implements S
 
   private static final DependencyType type = DependencyType.XMPP_SERVER;
 
-  private final List<String> graphQlErrorCodes;
-
   public MessageDispatcherException() {
     super(type);
-    this.graphQlErrorCodes = List.of();
   }
 
   public MessageDispatcherException(Throwable cause) {
     super(type, cause);
-    this.graphQlErrorCodes = List.of();
   }
 
   public MessageDispatcherException(String debugInfo) {
     super(type, debugInfo);
-    this.graphQlErrorCodes = List.of();
   }
 
   public MessageDispatcherException(String debugInfo, Throwable cause) {
     super(type, debugInfo, cause);
-    this.graphQlErrorCodes = List.of();
   }
 
   public MessageDispatcherException(String error, String debugInfo) {
     super(type, error, debugInfo);
-    this.graphQlErrorCodes = List.of();
   }
 
   public MessageDispatcherException(String error, String debugInfo, Throwable cause) {
     super(type, error, debugInfo, cause);
-    this.graphQlErrorCodes = List.of();
   }
 
   protected MessageDispatcherException(
@@ -54,15 +45,5 @@ public class MessageDispatcherException extends DependencyException implements S
       boolean enableSuppression,
       boolean writableStackTrace) {
     super(type, error, debugInfo, cause, enableSuppression, writableStackTrace);
-    this.graphQlErrorCodes = List.of();
-  }
-
-  public MessageDispatcherException(String debugInfo, List<String> graphQlErrorCodes) {
-    super(type, debugInfo);
-    this.graphQlErrorCodes = List.copyOf(graphQlErrorCodes);
-  }
-
-  public List<String> getGraphQlErrorCodes() {
-    return graphQlErrorCodes;
   }
 }

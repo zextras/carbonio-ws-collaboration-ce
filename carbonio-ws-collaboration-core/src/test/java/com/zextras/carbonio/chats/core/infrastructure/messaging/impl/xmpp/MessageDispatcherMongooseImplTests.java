@@ -19,6 +19,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
 import com.zextras.carbonio.chats.core.data.entity.FileMetadata;
 import com.zextras.carbonio.chats.core.exception.MessageDispatcherException;
+import com.zextras.carbonio.chats.core.exception.MessageDispatcherGraphQlException;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcherClient;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.MessageDispatcherMongooseImpl;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.GraphQlBody;
@@ -420,7 +421,7 @@ class MessageDispatcherMongooseImplTests {
     @DisplayName("Returns normally when MongooseIM reports the user is already not in the room")
     void removeRoomMember_swallowsAlreadyRemovedCodes(String code) {
       when(messageDispatcherClient.executeMutation(any()))
-          .thenThrow(new MessageDispatcherException("err", List.of(code)));
+          .thenThrow(new MessageDispatcherGraphQlException("err", List.of(code)));
 
       assertDoesNotThrow(() -> messageDispatcherMongooseImpl.removeRoomMember("room-1", "user-1"));
     }
@@ -430,7 +431,8 @@ class MessageDispatcherMongooseImplTests {
     void removeRoomMember_swallowsListOfAlreadyRemovedCodes() {
       when(messageDispatcherClient.executeMutation(any()))
           .thenThrow(
-              new MessageDispatcherException("err", List.of("room_not_found", "not_room_member")));
+              new MessageDispatcherGraphQlException(
+                  "err", List.of("room_not_found", "not_room_member")));
 
       assertDoesNotThrow(() -> messageDispatcherMongooseImpl.removeRoomMember("room-1", "user-1"));
     }
@@ -439,7 +441,8 @@ class MessageDispatcherMongooseImplTests {
     @DisplayName("Rethrows for any other error code")
     void removeRoomMember_rethrowsOtherCode() {
       when(messageDispatcherClient.executeMutation(any()))
-          .thenThrow(new MessageDispatcherException("err", List.of("internal_server_error")));
+          .thenThrow(
+              new MessageDispatcherGraphQlException("err", List.of("internal_server_error")));
 
       assertThrows(
           MessageDispatcherException.class,
@@ -451,7 +454,7 @@ class MessageDispatcherMongooseImplTests {
     void removeRoomMember_rethrowsMixedCodes() {
       when(messageDispatcherClient.executeMutation(any()))
           .thenThrow(
-              new MessageDispatcherException(
+              new MessageDispatcherGraphQlException(
                   "err", List.of("not_room_member", "internal_server_error")));
 
       assertThrows(
@@ -460,7 +463,24 @@ class MessageDispatcherMongooseImplTests {
     }
 
     @Test
-    @DisplayName("Rethrows when the error carries no code, as on HTTP failures")
+    @DisplayName("Rethrows when the GraphQL exception carries an empty code list")
+    void removeRoomMember_rethrowsEmptyCodeList() {
+      when(messageDispatcherClient.executeMutation(any()))
+          .thenThrow(new MessageDispatcherGraphQlException("err", List.of()));
+
+      assertThrows(
+          MessageDispatcherGraphQlException.class,
+          () -> messageDispatcherMongooseImpl.removeRoomMember("room-1", "user-1"));
+    }
+
+    @Test
+    @DisplayName("Completes normally when the mutation succeeds")
+    void removeRoomMember_success() {
+      assertDoesNotThrow(() -> messageDispatcherMongooseImpl.removeRoomMember("room-1", "user-1"));
+    }
+
+    @Test
+    @DisplayName("Propagates a non-GraphQL exception, as on HTTP failures")
     void removeRoomMember_rethrowsWithoutCodes() {
       when(messageDispatcherClient.executeMutation(any()))
           .thenThrow(new MessageDispatcherException("MongooseIm returns error: 503"));
