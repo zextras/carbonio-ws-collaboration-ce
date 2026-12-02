@@ -1542,6 +1542,45 @@ public class RoomsApiIT {
 
     @Test
     @DisplayName(
+        "Given a group room whose members are already missing in MongooseIM, correctly deletes the"
+            + " room")
+    void deleteRoom_groupMembersAlreadyMissingInMongooseIm_RoomNotFound() throws Exception {
+      deleteRoom_groupMembersAlreadyMissingInMongooseIm("room_not_found");
+    }
+
+    @Test
+    @DisplayName(
+        "Given a group room whose members are already missing in MongooseIM, correctly deletes the"
+            + " room")
+    void deleteRoom_groupMembersAlreadyMissingInMongooseIm_NotRoomMember() throws Exception {
+      deleteRoom_groupMembersAlreadyMissingInMongooseIm("not_room_member");
+    }
+
+    private void deleteRoom_groupMembersAlreadyMissingInMongooseIm(String errorCode)
+        throws Exception {
+      UUID roomId = UUID.randomUUID();
+      integrationTestUtils.generateAndSaveRoom(
+          roomId,
+          RoomTypeDto.GROUP,
+          List.of(
+              RoomMemberField.create().id(user1Id).owner(true),
+              RoomMemberField.create().id(user2Id).muted(true),
+              RoomMemberField.create().id(user3Id)));
+      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user1Id.toString(), true);
+      mongooseImMockServer.mockRemoveRoomMemberGraphQlError(
+          roomId.toString(), user2Id.toString(), errorCode);
+      mongooseImMockServer.mockRemoveRoomMemberGraphQlError(
+          roomId.toString(), user3Id.toString(), errorCode);
+
+      MockHttpResponse response = dispatcher.delete(url(roomId), user1Token);
+
+      assertEquals(204, response.getStatus());
+      assertEquals(0, response.getOutput().length);
+      assertTrue(integrationTestUtils.getRoomById(roomId).isEmpty());
+    }
+
+    @Test
+    @DisplayName(
         "Given a group room identifier, correctly deletes the room and the associated meeting")
     void deleteRoom_groupWithStoppedMeetingTestOk() throws Exception {
       UUID roomId = UUID.randomUUID();
@@ -2759,6 +2798,55 @@ public class RoomsApiIT {
       integrationTestUtils.generateAndSaveRoom(
           roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id, user3Id));
       mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
+      String hopedXmppAffiliationMessage =
+          String.format(
+                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
+                      + " type='groupchat'>",
+                  user1Id, roomId)
+              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
+              + "<operation>memberRemoved</operation>"
+              + String.format("<user-id>%s</user-id>", user2Id)
+              + "</x>"
+              + "<body/>"
+              + "</message>";
+      mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage, true);
+
+      MockHttpResponse response = dispatcher.delete(url(roomId, user2Id), user1Token);
+
+      assertEquals(204, response.getStatus());
+      assertEquals(0, response.getOutput().length);
+      Optional<Room> room = integrationTestUtils.getRoomById(roomId);
+      assertTrue(room.isPresent());
+      assertTrue(
+          room.get().getSubscriptions().stream()
+              .filter(s -> s.getUserId().equals(user2Id.toString()))
+              .findAny()
+              .isEmpty());
+    }
+
+    @Test
+    @DisplayName(
+        "Given a member already missing in MongooseIM, correctly removes the user from room"
+            + " members")
+    void deleteRoomMember_memberAlreadyMissingInMongooseIm_RoomNotFound() throws Exception {
+      deleteRoomMember_memberAlreadyMissingInMongooseIm("room_not_found");
+    }
+
+    @Test
+    @DisplayName(
+        "Given a member already missing in MongooseIM, correctly removes the user from room"
+            + " members")
+    void deleteRoomMember_memberAlreadyMissingInMongooseIm_NotRoomMember() throws Exception {
+      deleteRoomMember_memberAlreadyMissingInMongooseIm("not_room_member");
+    }
+
+    private void deleteRoomMember_memberAlreadyMissingInMongooseIm(String errorCode)
+        throws Exception {
+      UUID roomId = UUID.randomUUID();
+      integrationTestUtils.generateAndSaveRoom(
+          roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id, user3Id));
+      mongooseImMockServer.mockRemoveRoomMemberGraphQlError(
+          roomId.toString(), user2Id.toString(), errorCode);
       String hopedXmppAffiliationMessage =
           String.format(
                   "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"

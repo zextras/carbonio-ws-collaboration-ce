@@ -21,4 +21,11 @@ public class GraphQlResponse {
   public List<JsonNode> getErrors() {
     return errors;
   }
+
+  public List<String> errorCodes() {
+    if (errors == null) {
+      return List.of();
+    }
+    return errors.stream().map(error -> error.path("extensions").path("code").asText("")).toList();
+  }
 }

@@ -6,6 +6,7 @@ package com.zextras.carbonio.chats.core.infrastructure.messaging.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zextras.carbonio.chats.core.exception.MessageDispatcherException;
+import com.zextras.carbonio.chats.core.exception.MessageDispatcherGraphQlException;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcherClient;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.GraphQlBody;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.GraphQlResponse;
@@ -85,11 +86,12 @@ public class MessageDispatcherHttpClient implements MessageDispatcherClient {
             IOUtils.toString(response.getEntity().getContent(), StandardCharsets.UTF_8),
             GraphQlResponse.class);
     if (graphQlResponse.getErrors() != null) {
-      throw new MessageDispatcherException(
+      throw new MessageDispatcherGraphQlException(
           "MongooseIm GraphQL error on "
               + context
               + ": "
-              + objectMapper.writeValueAsString(graphQlResponse.getErrors()));
+              + objectMapper.writeValueAsString(graphQlResponse.getErrors()),
+          graphQlResponse.errorCodes());
     }
     return graphQlResponse;
   }

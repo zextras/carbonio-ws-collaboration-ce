@@ -5,6 +5,8 @@
 package com.zextras.carbonio.chats.core.infrastructure.messaging.impl;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -18,12 +20,14 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zextras.carbonio.chats.core.exception.MessageDispatcherException;
+import com.zextras.carbonio.chats.core.exception.MessageDispatcherGraphQlException;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.GraphQlBody;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.GraphQlResponse;
 import com.zextras.carbonio.chats.core.web.utility.HttpClient;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import org.apache.http.HttpEntity;
 import org.apache.http.StatusLine;
@@ -163,8 +167,10 @@ class MessageDispatcherHttpClientTest {
       CloseableHttpResponse response = mockHttpResponse(503, "Service Unavailable");
       when(httpClient.sendPost(anyString(), any(), anyString())).thenReturn(response);
 
+      GraphQlBody body = aBody();
+
       assertThrows(
-          MessageDispatcherException.class, () -> dispatcherHttpClient.executeMutation(aBody()));
+          MessageDispatcherException.class, () -> dispatcherHttpClient.executeMutation(body));
     }
 
     @Test
@@ -174,12 +180,50 @@ class MessageDispatcherHttpClientTest {
           mockHttpResponse(200, "{\"errors\":[{\"message\":\"stanza rejected\"}]}");
       when(httpClient.sendPost(anyString(), any(), anyString())).thenReturn(response);
 
-      MessageDispatcherException ex =
+      GraphQlBody body = aBody();
+
+      MessageDispatcherGraphQlException ex =
           assertThrows(
-              MessageDispatcherException.class,
-              () -> dispatcherHttpClient.executeMutation(aBody()));
+              MessageDispatcherGraphQlException.class,
+              () -> dispatcherHttpClient.executeMutation(body));
 
       assertTrue(ex.getMessage().contains("stanza rejected"));
+      assertEquals(List.of(""), ex.getErrorCodes());
+    }
+
+    @Test
+    @DisplayName("Populates the GraphQL error codes from the errors extensions")
+    void executeMutation_populatesGraphQlErrorCodes() throws IOException {
+      CloseableHttpResponse response =
+          mockHttpResponse(
+              200,
+              "{\"errors\":[{\"message\":\"a\",\"extensions\":{\"code\":\"room_not_found\"}},"
+                  + "{\"message\":\"b\",\"extensions\":{\"code\":\"not_room_member\"}}]}");
+      when(httpClient.sendPost(anyString(), any(), anyString())).thenReturn(response);
+
+      GraphQlBody body = aBody();
+
+      MessageDispatcherGraphQlException ex =
+          assertThrows(
+              MessageDispatcherGraphQlException.class,
+              () -> dispatcherHttpClient.executeMutation(body));
+
+      assertEquals(List.of("room_not_found", "not_room_member"), ex.getErrorCodes());
+    }
+
+    @Test
+    @DisplayName("HTTP failure is not a GraphQL exception")
+    void executeMutation_httpErrorIsNotGraphQlException() throws IOException {
+      CloseableHttpResponse response = mockHttpResponse(503, "Service Unavailable");
+      when(httpClient.sendPost(anyString(), any(), anyString())).thenReturn(response);
+
+      GraphQlBody body = aBody();
+
+      MessageDispatcherException ex =
+          assertThrows(
+              MessageDispatcherException.class, () -> dispatcherHttpClient.executeMutation(body));
+
+      assertFalse(ex instanceof MessageDispatcherGraphQlException);
     }
   }
 }
