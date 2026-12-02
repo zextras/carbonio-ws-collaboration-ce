@@ -1,3 +1,9 @@
+## [1.16.2](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.16.1...v1.16.2) (2026-12-02)
+
+### Bug Fixes
+
+* [CO-2391] backfill mutual roster subscriptions for 1:1 chats ([#342](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/342)) ([5d63602](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/5d63602f9efdf97f6c9b45d953a9d8b546d6bd84))
+
 ## [1.16.1](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.16.0...v1.16.1) (2026-12-02)
 
 ### Bug Fixes
