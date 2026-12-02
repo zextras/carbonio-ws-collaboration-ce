@@ -1,3 +1,9 @@
+## [1.16.1](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.16.0...v1.16.1) (2026-12-02)
+
+### Bug Fixes
+
+* [CO-4949] treat room_not_found and not_room_member as already removed ([#341](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/341)) ([aed05f0](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/aed05f064fabda334a32f34eb87d399a2c28af50))
+
 ## [1.16.0](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.10...v1.16.0) (2026-12-01)
 
 ### Features
