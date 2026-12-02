@@ -15,6 +15,7 @@ import com.zextras.carbonio.chats.core.config.MessageDispatcherCredentials;
 import com.zextras.carbonio.chats.core.infrastructure.database.DatabaseInfoService;
 import com.zextras.carbonio.chats.core.infrastructure.database.impl.EbeanDatabaseInfoService;
 import com.zextras.carbonio.chats.core.migration.scripts.V1_4_2__backfill_attachment_ids;
+import com.zextras.carbonio.chats.core.migration.scripts.V1_4_3__backfill_one_to_one_roster;
 import io.ebean.Database;
 import io.ebean.annotation.Platform;
 import java.time.Clock;
@@ -34,7 +35,9 @@ public class DatabaseModule extends AbstractModule {
   }
 
   protected List<JavaMigration> javaMigrations(MessageDispatcherCredentials credentials) {
-    return List.of(new V1_4_2__backfill_attachment_ids(credentials));
+    return List.of(
+        new V1_4_2__backfill_attachment_ids(credentials),
+        new V1_4_3__backfill_one_to_one_roster(credentials));
   }
 
   @Singleton
