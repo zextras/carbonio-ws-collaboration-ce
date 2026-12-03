@@ -83,15 +83,11 @@ List of third-party dependencies grouped by their license type.
 
         * Core :: ALPN :: Client (org.eclipse.jetty:jetty-alpn-client:12.0.19 - https://jetty.org/jetty-core/jetty-alpn/jetty-alpn-client)
         * Core :: EE Common (org.eclipse.jetty:jetty-ee:12.0.19 - https://jetty.org/jetty-core/jetty-ee)
-        * Core :: HTTP (org.eclipse.jetty:jetty-http:12.0.19 - https://jetty.org/jetty-core/jetty-http)
         * Core :: HTTP Client (org.eclipse.jetty:jetty-client:12.0.19 - https://jetty.org/jetty-core/jetty-client)
-        * Core :: IO (org.eclipse.jetty:jetty-io:12.0.19 - https://jetty.org/jetty-core/jetty-io)
         * Core :: JNDI (org.eclipse.jetty:jetty-jndi:12.0.19 - https://jetty.org/jetty-core/jetty-jndi)
         * Core :: Plus (org.eclipse.jetty:jetty-plus:12.0.19 - https://jetty.org/jetty-core/jetty-plus)
         * Core :: Security (org.eclipse.jetty:jetty-security:12.0.19 - https://jetty.org/jetty-core/jetty-security)
-        * Core :: Server (org.eclipse.jetty:jetty-server:12.0.19 - https://jetty.org/jetty-core/jetty-server)
         * Core :: Sessions (org.eclipse.jetty:jetty-session:12.0.19 - https://jetty.org/jetty-core/jetty-session)
-        * Core :: Utilities (org.eclipse.jetty:jetty-util:12.0.19 - https://jetty.org/jetty-core/jetty-util)
         * Core :: Websocket :: Client (org.eclipse.jetty.websocket:jetty-websocket-core-client:12.0.19 - https://jetty.org/jetty-core/jetty-websocket/jetty-websocket-core-client)
         * Core :: Websocket :: Common (org.eclipse.jetty.websocket:jetty-websocket-core-common:12.0.19 - https://jetty.org/jetty-core/jetty-websocket/jetty-websocket-core-common)
         * Core :: Websocket :: Server (org.eclipse.jetty.websocket:jetty-websocket-core-server:12.0.19 - https://jetty.org/jetty-core/jetty-websocket/jetty-websocket-core-server)
@@ -121,6 +117,10 @@ List of third-party dependencies grouped by their license type.
         * Apache James :: Mime4j :: Core (org.apache.james:apache-mime4j-core:0.8.13 - http://james.apache.org/mime4j/apache-mime4j-core)
         * Apache James :: Mime4j :: DOM (org.apache.james:apache-mime4j-dom:0.8.13 - http://james.apache.org/mime4j/apache-mime4j-dom)
         * Apache James :: Mime4j :: Storage (org.apache.james:apache-mime4j-storage:0.8.13 - http://james.apache.org/mime4j/apache-mime4j-storage)
+        * Core :: HTTP (org.eclipse.jetty:jetty-http:12.0.36 - https://jetty.org/jetty-core/jetty-http)
+        * Core :: IO (org.eclipse.jetty:jetty-io:12.0.36 - https://jetty.org/jetty-core/jetty-io)
+        * Core :: Server (org.eclipse.jetty:jetty-server:12.0.36 - https://jetty.org/jetty-core/jetty-server)
+        * Core :: Utilities (org.eclipse.jetty:jetty-util:12.0.36 - https://jetty.org/jetty-core/jetty-util)
         * Gson (com.google.code.gson:gson:2.13.1 - https://github.com/google/gson)
 
     BSD-2-Clause:
@@ -161,6 +161,10 @@ List of third-party dependencies grouped by their license type.
 
     EPL-2.0:
 
+        * Core :: HTTP (org.eclipse.jetty:jetty-http:12.0.36 - https://jetty.org/jetty-core/jetty-http)
+        * Core :: IO (org.eclipse.jetty:jetty-io:12.0.36 - https://jetty.org/jetty-core/jetty-io)
+        * Core :: Server (org.eclipse.jetty:jetty-server:12.0.36 - https://jetty.org/jetty-core/jetty-server)
+        * Core :: Utilities (org.eclipse.jetty:jetty-util:12.0.36 - https://jetty.org/jetty-core/jetty-util)
         * Jakarta RESTful WS API (jakarta.ws.rs:jakarta.ws.rs-api:4.0.0 - https://github.com/jakartaee/rest/jakarta.ws.rs-api)
         * Logback Classic Module (ch.qos.logback:logback-classic:1.5.34 - http://logback.qos.ch/logback-classic)
         * Logback Core Module (ch.qos.logback:logback-core:1.5.34 - http://logback.qos.ch/logback-core)
@@ -187,15 +191,11 @@ List of third-party dependencies grouped by their license type.
 
         * Core :: ALPN :: Client (org.eclipse.jetty:jetty-alpn-client:12.0.19 - https://jetty.org/jetty-core/jetty-alpn/jetty-alpn-client)
         * Core :: EE Common (org.eclipse.jetty:jetty-ee:12.0.19 - https://jetty.org/jetty-core/jetty-ee)
-        * Core :: HTTP (org.eclipse.jetty:jetty-http:12.0.19 - https://jetty.org/jetty-core/jetty-http)
         * Core :: HTTP Client (org.eclipse.jetty:jetty-client:12.0.19 - https://jetty.org/jetty-core/jetty-client)
-        * Core :: IO (org.eclipse.jetty:jetty-io:12.0.19 - https://jetty.org/jetty-core/jetty-io)
         * Core :: JNDI (org.eclipse.jetty:jetty-jndi:12.0.19 - https://jetty.org/jetty-core/jetty-jndi)
         * Core :: Plus (org.eclipse.jetty:jetty-plus:12.0.19 - https://jetty.org/jetty-core/jetty-plus)
         * Core :: Security (org.eclipse.jetty:jetty-security:12.0.19 - https://jetty.org/jetty-core/jetty-security)
-        * Core :: Server (org.eclipse.jetty:jetty-server:12.0.19 - https://jetty.org/jetty-core/jetty-server)
         * Core :: Sessions (org.eclipse.jetty:jetty-session:12.0.19 - https://jetty.org/jetty-core/jetty-session)
-        * Core :: Utilities (org.eclipse.jetty:jetty-util:12.0.19 - https://jetty.org/jetty-core/jetty-util)
         * Core :: Websocket :: Client (org.eclipse.jetty.websocket:jetty-websocket-core-client:12.0.19 - https://jetty.org/jetty-core/jetty-websocket/jetty-websocket-core-client)
         * Core :: Websocket :: Common (org.eclipse.jetty.websocket:jetty-websocket-core-common:12.0.19 - https://jetty.org/jetty-core/jetty-websocket/jetty-websocket-core-common)
         * Core :: Websocket :: Server (org.eclipse.jetty.websocket:jetty-websocket-core-server:12.0.19 - https://jetty.org/jetty-core/jetty-websocket/jetty-websocket-core-server)
