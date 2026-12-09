@@ -142,16 +142,16 @@ public class RoomLifecycleServiceImpl implements RoomLifecycleService {
             ? roomAccess.loadForMember(roomId, currentUser)
             : roomAccess.loadForOwner(roomId, currentUser);
     validateUserMembership(userId, currentUser, room);
-    if (room.getSubscriptions().size() == 1) {
-      deleteRoom(room, currentUser);
-      return;
-    }
+    validateLastRoomOwner(userId.toString(), room);
     if (room.getMeetingId() != null) {
       meetingService
           .getMeetingEntity(UUID.fromString(room.getMeetingId()))
           .ifPresent(meeting -> participantService.removeMeetingParticipant(meeting, room, userId));
     }
-    validateLastRoomOwner(userId.toString(), room);
+    if (room.getSubscriptions().size() == 1) {
+      deleteRoom(room, currentUser);
+      return;
+    }
     membersService.deleteRoomMember(userId.toString(), room, currentUser.getId());
   }
 

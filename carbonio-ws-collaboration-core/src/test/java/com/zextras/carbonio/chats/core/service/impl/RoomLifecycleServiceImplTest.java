@@ -288,6 +288,36 @@ class RoomLifecycleServiceImplTest {
     }
 
     @Test
+    @DisplayName(
+        "When the last member leaves during a meeting, they leave the meeting before the room is"
+            + " deleted")
+    void removeMember_lastMemberLeavesDuringMeeting_leavesMeetingBeforeRoomDeletion() {
+      Room room = generateRoom(RoomType.GROUP);
+      room.subscriptions(List.of(Subscription.create(room, user1Id.toString()).owner(true)));
+      room.meetingId(meetingId.toString());
+      UserPrincipal principal = UserPrincipal.create(user1Id);
+      when(roomRepository.getById(roomId.toString())).thenReturn(Optional.of(room));
+      Meeting meeting = Meeting.create().id(meetingId.toString()).roomId(roomId.toString());
+      when(meetingService.getMeetingEntity(meetingId)).thenReturn(Optional.of(meeting));
+
+      roomLifecycleService.removeMember(roomId, user1Id, principal);
+
+      InOrder order = inOrder(participantService, meetingService, roomRepository);
+      order.verify(participantService).removeMeetingParticipant(meeting, room, user1Id);
+      order.verify(meetingService).releaseMeetingResources(user1Id.toString(), meeting);
+      order.verify(roomRepository).delete(roomId.toString());
+      verify(meetingService, times(2)).getMeetingEntity(meetingId);
+      verify(eventDispatcher, times(1))
+          .sendToUserExchange(
+              List.of(user1Id.toString()), MeetingDeleted.create().meetingId(meetingId));
+      verify(eventDispatcher, times(1))
+          .sendToUserExchange(List.of(user1Id.toString()), RoomDeleted.create().roomId(roomId));
+      verify(attachmentService, times(1))
+          .deleteAttachmentsByIds(List.of(), UserPrincipal.create(user1Id));
+      verifyNoInteractions(subscriptionRepository, chatMessageService);
+    }
+
+    @Test
     @DisplayName("Correctly user removes itself of a group room")
     void removeMember_userRemoveItselfTestOk() {
       Room room = generateRoom(RoomType.GROUP);
