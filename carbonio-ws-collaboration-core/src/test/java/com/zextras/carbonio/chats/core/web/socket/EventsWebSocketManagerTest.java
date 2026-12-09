@@ -16,7 +16,7 @@ import com.zextras.carbonio.async.model.DomainEvent;
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
 import com.zextras.carbonio.chats.core.cache.CacheVideoServerSession;
 import com.zextras.carbonio.chats.core.config.JacksonConfig;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.MessageBrokerVideoserverHealthMonitor;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import com.zextras.carbonio.chats.core.service.ParticipantService;
 import com.zextras.carbonio.chats.core.service.presence.WsPresenceManager;
@@ -49,7 +49,7 @@ class EventsWebSocketManagerTest {
           mock(WsActionRouter.class),
           wsPresenceManager,
           sessions,
-          mock(MessageBrokerVideoserverHealthMonitor.class));
+          mock(VideoServerMonitor.class));
 
   private final String userId = UUID.randomUUID().toString();
   private final String sessionId = UUID.randomUUID().toString();
@@ -103,7 +103,7 @@ class EventsWebSocketManagerTest {
             mock(WsActionRouter.class),
             wsPresenceManager,
             sessions,
-            mock(MessageBrokerVideoserverHealthMonitor.class)) {
+            mock(VideoServerMonitor.class)) {
           @Override
           protected void onSessionDisconnected(UUID queueId) {
             throw new IllegalStateException("cleanup failed");

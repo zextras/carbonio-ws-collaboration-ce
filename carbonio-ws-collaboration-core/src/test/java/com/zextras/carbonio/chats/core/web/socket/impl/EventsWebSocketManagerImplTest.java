@@ -16,7 +16,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
 import com.zextras.carbonio.chats.core.cache.CacheVideoServerSession;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.MessageBrokerVideoserverHealthMonitor;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import com.zextras.carbonio.chats.core.service.ParticipantService;
 import com.zextras.carbonio.chats.core.service.presence.WsPresenceManager;
@@ -41,7 +41,7 @@ class EventsWebSocketManagerImplTest {
   private ObjectMapper objectMapper;
   private EventWebSocketSessions sessions;
   private CacheVideoServerSession cacheVideoServerSession;
-  private MessageBrokerVideoserverHealthMonitor healthMonitor;
+  private VideoServerMonitor videoServerMonitor;
   private RemoteEndpoint.Async remote;
   private UUID sessionId;
 
@@ -57,7 +57,7 @@ class EventsWebSocketManagerImplTest {
     cacheVideoServerSession = mock(CacheVideoServerSession.class);
     participantService = mock(ParticipantService.class);
     sessions = mock(EventWebSocketSessions.class);
-    healthMonitor = mock(MessageBrokerVideoserverHealthMonitor.class);
+    videoServerMonitor = mock(VideoServerMonitor.class);
 
     manager =
         new EventsWebSocketManagerImpl(
@@ -68,7 +68,7 @@ class EventsWebSocketManagerImplTest {
             mock(WsActionRouter.class),
             mock(WsPresenceManager.class),
             sessions,
-            healthMonitor);
+            videoServerMonitor);
 
     session = mock(Session.class);
     Map<String, Object> userProps = new HashMap<>();
@@ -95,9 +95,9 @@ class EventsWebSocketManagerImplTest {
   void onOpen_afterAnnouncingTheSession_tellsItIfMeetingMediaIsUnavailable() throws Exception {
     manager.onOpen(session);
 
-    InOrder order = inOrder(remote, healthMonitor);
+    InOrder order = inOrder(remote, videoServerMonitor);
     order.verify(remote).sendObject(any());
-    order.verify(healthMonitor).notifyIfUnavailable(session);
+    order.verify(videoServerMonitor).notifyIfUnavailable(session);
   }
 
   @Test

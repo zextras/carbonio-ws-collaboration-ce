@@ -1,3 +1,27 @@
+## [1.16.2](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.16.1...v1.16.2) (2026-12-02)
+
+### Bug Fixes
+
+* [CO-2391] backfill mutual roster subscriptions for 1:1 chats ([#342](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/342)) ([5d63602](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/5d63602f9efdf97f6c9b45d953a9d8b546d6bd84))
+
+## [1.16.1](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.16.0...v1.16.1) (2026-12-02)
+
+### Bug Fixes
+
+* [CO-4949] treat room_not_found and not_room_member as already removed ([#341](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/341)) ([aed05f0](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/aed05f064fabda334a32f34eb87d399a2c28af50))
+
+## [1.16.0](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.10...v1.16.0) (2026-12-01)
+
+### Features
+
+* **meetings:** add a configurable stale participant cleanup job ([#331](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/331)) ([70c50ce](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/70c50ce2c6424c58ff309a1883b0851064d35929))
+
+## [1.15.10](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.9...v1.15.10) (2026-12-01)
+
+### Bug Fixes
+
+* **events:** recover ws-collaboration on its own when the broker or a video server is down ([#325](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/325)) ([3ca2c6b](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/3ca2c6b1f172fc41f2db8dd8a74e288b923eae3a))
+
 ## [1.15.9](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.15.8...v1.15.9) (2026-12-01)
 
 ### Bug Fixes

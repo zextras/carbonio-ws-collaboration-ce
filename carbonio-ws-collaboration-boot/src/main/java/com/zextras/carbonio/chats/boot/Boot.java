@@ -15,6 +15,7 @@ import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerEve
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.core.migration.MigrationKeepAlive;
 import com.zextras.carbonio.chats.core.service.impl.MessageSendDedupPurgeService;
+import com.zextras.carbonio.chats.core.service.impl.StaleParticipantCleanupJob;
 import com.zextras.carbonio.chats.core.service.presence.WsPresenceBootCleaner;
 import com.zextras.carbonio.chats.core.service.presence.WsPresenceJanitorService;
 import com.zextras.carbonio.chats.core.web.security.EventsWebSocketAuthenticationFilter;
@@ -53,6 +54,7 @@ public class Boot {
   private final WsPresenceBootCleaner wsPresenceBootCleaner;
   private final WsPresenceJanitorService wsPresenceJanitorService;
   private final MessageSendDedupPurgeService messageSendDedupPurgeService;
+  private final StaleParticipantCleanupJob staleParticipantCleanupJob;
   private final AppConfig appConfig;
 
   @Inject
@@ -68,6 +70,7 @@ public class Boot {
       WsPresenceBootCleaner wsPresenceBootCleaner,
       WsPresenceJanitorService wsPresenceJanitorService,
       MessageSendDedupPurgeService messageSendDedupPurgeService,
+      StaleParticipantCleanupJob staleParticipantCleanupJob,
       AppConfig appConfig) {
     this.serverConfiguration = serverConfiguration;
     this.resteasyListener = resteasyListener;
@@ -80,6 +83,7 @@ public class Boot {
     this.wsPresenceBootCleaner = wsPresenceBootCleaner;
     this.wsPresenceJanitorService = wsPresenceJanitorService;
     this.messageSendDedupPurgeService = messageSendDedupPurgeService;
+    this.staleParticipantCleanupJob = staleParticipantCleanupJob;
     this.appConfig = appConfig;
   }
 
@@ -144,6 +148,7 @@ public class Boot {
     messageSendDedupPurgeService.start();
 
     server.start();
+    staleParticipantCleanupJob.start();
     SystemdNotify.ready("ws-collaboration ready");
 
     Runtime.getRuntime()

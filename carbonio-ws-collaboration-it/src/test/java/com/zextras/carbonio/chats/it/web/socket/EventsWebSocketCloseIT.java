@@ -10,7 +10,7 @@ import static org.awaitility.Awaitility.await;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zextras.carbonio.chats.core.cache.CacheVideoServerSession;
 import com.zextras.carbonio.chats.core.infrastructure.authentication.AuthenticationService;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.MessageBrokerVideoserverHealthMonitor;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import com.zextras.carbonio.chats.core.infrastructure.websocket.SessionPingManager;
 import com.zextras.carbonio.chats.core.repository.WsPresenceRepository;
@@ -51,7 +51,7 @@ class EventsWebSocketCloseIT {
   private static final String AUTH_TOKEN = "6g2R31FDn9epUpbyLhZSltqACqd33K9qa0b3lsJL";
 
   private final AuthenticationService authenticationService;
-  private final MessageBrokerVideoserverHealthMonitor healthMonitor;
+  private final VideoServerMonitor videoServerMonitor;
   private final ObjectMapper objectMapper;
   private final WebsocketVersionMigrator websocketVersionMigrator;
   private final ParticipantService participantService;
@@ -66,7 +66,7 @@ class EventsWebSocketCloseIT {
 
   public EventsWebSocketCloseIT(
       AuthenticationService authenticationService,
-      MessageBrokerVideoserverHealthMonitor healthMonitor,
+      VideoServerMonitor videoServerMonitor,
       ObjectMapper objectMapper,
       WebsocketVersionMigrator websocketVersionMigrator,
       ParticipantService participantService,
@@ -75,7 +75,7 @@ class EventsWebSocketCloseIT {
       WsPresenceManager wsPresenceManager,
       WsPresenceRepository wsPresenceRepository) {
     this.authenticationService = authenticationService;
-    this.healthMonitor = healthMonitor;
+    this.videoServerMonitor = videoServerMonitor;
     this.objectMapper = objectMapper;
     this.websocketVersionMigrator = websocketVersionMigrator;
     this.participantService = participantService;
@@ -109,7 +109,7 @@ class EventsWebSocketCloseIT {
             wsActionRouter,
             wsPresenceManager,
             sessions,
-            healthMonitor));
+            videoServerMonitor));
     WebSocketClient client = new WebSocketClient();
     Session session = connect(client);
     String queueId = awaitQueueId(client);
@@ -133,7 +133,7 @@ class EventsWebSocketCloseIT {
             wsActionRouter,
             wsPresenceManager,
             sessions,
-            healthMonitor));
+            videoServerMonitor));
     WebSocketClient client = new WebSocketClient();
     Session session = connect(client);
     String queueId = awaitQueueId(client);
@@ -158,7 +158,7 @@ class EventsWebSocketCloseIT {
             wsActionRouter,
             wsPresenceManager,
             sessions,
-            healthMonitor));
+            videoServerMonitor));
     WebSocketClient firstClient = new WebSocketClient();
     WebSocketClient secondClient = new WebSocketClient();
     Session first = connect(firstClient);
@@ -230,7 +230,7 @@ class EventsWebSocketCloseIT {
         WsActionRouter wsActionRouter,
         WsPresenceManager wsPresenceManager,
         EventWebSocketSessions sessions,
-        MessageBrokerVideoserverHealthMonitor healthMonitor) {
+        VideoServerMonitor videoServerMonitor) {
       super(
           objectMapper,
           migrator,
@@ -239,7 +239,7 @@ class EventsWebSocketCloseIT {
           wsActionRouter,
           wsPresenceManager,
           sessions,
-          healthMonitor);
+          videoServerMonitor);
     }
 
     @Override

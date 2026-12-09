@@ -19,6 +19,7 @@ import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.core.migration.MigrationProgressCallback;
 import com.zextras.carbonio.chats.core.migration.V2_0_1__migrate_mongoose_data;
 import com.zextras.carbonio.chats.core.migration.scripts.V1_4_2__backfill_attachment_ids;
+import com.zextras.carbonio.chats.core.migration.scripts.V1_4_3__backfill_one_to_one_roster;
 import io.ebean.Database;
 import io.ebean.annotation.Platform;
 import java.security.SecureRandom;
@@ -45,6 +46,7 @@ public class DatabaseModule extends AbstractModule {
   protected List<JavaMigration> javaMigrations(MessageDispatcherCredentials credentials) {
     return List.of(
         new V1_4_2__backfill_attachment_ids(credentials),
+        new V1_4_3__backfill_one_to_one_roster(credentials),
         new V2_0_1__migrate_mongoose_data(credentials, randomRunKey()));
   }
 

@@ -6,7 +6,9 @@ package com.zextras.carbonio.chats.core.service.impl;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
@@ -21,6 +23,7 @@ import com.zextras.carbonio.chats.core.data.entity.VideoServerSession;
 import com.zextras.carbonio.chats.core.exception.VideoServerException;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerClient;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerConfig;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.media.Feed;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.media.MediaType;
@@ -30,6 +33,7 @@ import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.media.Str
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.request.VideoServerMessageRequest;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.request.audiobridge.*;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.request.videoroom.*;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.PluginErrorResponse;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.VideoServerDataInfo;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.VideoServerResponse;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.audiobridge.AudioBridgeDataInfo;
@@ -57,6 +61,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 @UnitTest
 class VideoServerServiceImplTest {
@@ -68,6 +73,7 @@ class VideoServerServiceImplTest {
   private final VideoServerSessionRepository videoServerSessionRepository;
   private final VideoServerService videoServerService;
   private final VideoServerConfig videoServerConfig;
+  private final VideoServerMonitor videoServerMonitor;
 
   public VideoServerServiceImplTest() {
     this.videoServerClient = mock(VideoServerClient.class);
@@ -81,6 +87,7 @@ class VideoServerServiceImplTest {
     when(videoServerConfig.getApiSecret()).thenReturn("token");
     when(videoServerConfig.getBitrate()).thenReturn(8000000);
     when(videoServerConfig.getBitrateCap()).thenReturn(true);
+    videoServerMonitor = mock(VideoServerMonitor.class);
 
     this.videoServerService =
         new VideoServerServiceImpl(
@@ -88,6 +95,7 @@ class VideoServerServiceImplTest {
             injectedVideoServerClient,
             videoServerMeetingRepository,
             videoServerSessionRepository,
+            videoServerMonitor,
             clock) {
           @Override
           protected VideoServerClient clientFor(VideoServerMeeting videoServerMeeting) {
@@ -172,9 +180,103 @@ class VideoServerServiceImplTest {
     return videoServerMeeting;
   }
 
+  private static final String TEMPORARY_SESSION = "temporary-session";
+
+  private static VideoServerMessageRequest janusRequest(String action) {
+    return argThat(request -> request != null && action.equals(request.getMessageRequest()));
+  }
+
+  private static VideoServerMessageRequest attach(String plugin, String opaqueId) {
+    return argThat(
+        request ->
+            request != null
+                && "attach".equals(request.getMessageRequest())
+                && plugin.equals(request.getPluginName())
+                && opaqueId.equals(request.getOpaqueId()));
+  }
+
+  private static PluginErrorResponse janusError(long code) {
+    return PluginErrorResponse.create().code(code);
+  }
+
+  private void temporarySessionAttachedTo(String plugin, String opaqueId, String handleId) {
+    when(videoServerClient.sendVideoServerRequest(janusRequest("create")))
+        .thenReturn(
+            VideoServerResponse.create()
+                .status("success")
+                .data(VideoServerDataInfo.create().id(TEMPORARY_SESSION)));
+    when(videoServerClient.sendConnectionVideoServerRequest(
+            eq(TEMPORARY_SESSION), attach(plugin, opaqueId)))
+        .thenReturn(
+            VideoServerResponse.create()
+                .status("success")
+                .data(VideoServerDataInfo.create().id(handleId)));
+    when(videoServerClient.sendConnectionVideoServerRequest(
+            eq(TEMPORARY_SESSION), janusRequest("destroy")))
+        .thenReturn(VideoServerResponse.create().status("success"));
+  }
+
   @Nested
   @DisplayName("Start Meeting tests")
   class StartMeetingTests {
+
+    @Test
+    void startMeeting_testReusesRoomsLeftOnTheVideoServer() {
+      when(videoServerClient.sendVideoServerRequest(any()))
+          .thenReturn(
+              VideoServerResponse.create()
+                  .status("success")
+                  .data(VideoServerDataInfo.create().id(meeting1SessionId.toString())));
+      when(videoServerClient.sendConnectionVideoServerRequest(
+              eq(meeting1SessionId.toString()), any()))
+          .thenReturn(
+              VideoServerResponse.create()
+                  .status("success")
+                  .data(VideoServerDataInfo.create().id(meeting1AudioHandleId.toString())),
+              VideoServerResponse.create()
+                  .status("success")
+                  .data(VideoServerDataInfo.create().id(meeting1VideoHandleId.toString())));
+      when(videoServerClient.sendAudioBridgeRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1AudioHandleId.toString()), any()))
+          .thenReturn(
+              AudioBridgeResponse.create()
+                  .status("success")
+                  .pluginData(
+                      AudioBridgePluginData.create()
+                          .dataInfo(
+                              AudioBridgeDataInfo.create().audioBridge("event").errorCode("486"))));
+      when(videoServerClient.sendVideoRoomRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1VideoHandleId.toString()), any()))
+          .thenReturn(
+              VideoRoomResponse.create()
+                  .status("success")
+                  .pluginData(
+                      VideoRoomPluginData.create()
+                          .dataInfo(
+                              VideoRoomDataInfo.create().videoRoom("event").errorCode("427"))));
+
+      videoServerService.startMeeting(meeting1Id.toString());
+
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerClient).sendVideoServerRequest(any());
+      verify(videoServerClient, times(2))
+          .sendConnectionVideoServerRequest(eq(meeting1SessionId.toString()), any());
+      verify(videoServerClient)
+          .sendAudioBridgeRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1AudioHandleId.toString()), any());
+      verify(videoServerClient)
+          .sendVideoRoomRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1VideoHandleId.toString()), any());
+      verify(videoServerMeetingRepository)
+          .insert(
+              VideoServerMeeting.create()
+                  .meetingId(meeting1Id.toString())
+                  .connectionId(meeting1SessionId.toString())
+                  .audioHandleId(meeting1AudioHandleId.toString())
+                  .videoHandleId(meeting1VideoHandleId.toString())
+                  .audioRoomId("audio_" + meeting1Id)
+                  .videoRoomId("video_" + meeting1Id));
+    }
 
     @Test
     @DisplayName("Start a new meeting on a room")
@@ -714,6 +816,142 @@ class VideoServerServiceImplTest {
       assertEquals(
           VideoServerMessageRequest.create().messageRequest("destroy").apiSecret("token"),
           destroyConnectionRequest);
+    }
+
+    @Test
+    void stopMeeting_testDestroysRemainingParticipantSessions() {
+      VideoServerMeeting videoServerMeeting = createVideoServerMeeting(meeting1Id);
+      videoServerMeeting.videoServerSessions(
+          List.of(
+              VideoServerSession.create()
+                  .userId(user1Id.toString())
+                  .videoServerMeeting(videoServerMeeting)
+                  .connectionId(user1SessionId.toString())
+                  .audioHandleId(user1AudioHandleId.toString())
+                  .videoOutHandleId(user1VideoOutHandleId.toString())
+                  .videoInHandleId(user1VideoInHandleId.toString())
+                  .screenHandleId(user1ScreenHandleId.toString())));
+      VideoServerResponse success = VideoServerResponse.create().status("success");
+      when(videoServerClient.sendHandleVideoServerRequest(any(), any(), any())).thenReturn(success);
+      when(videoServerClient.sendConnectionVideoServerRequest(any(), any())).thenReturn(success);
+      when(videoServerClient.sendAudioBridgeRequest(any(), any(), any()))
+          .thenReturn(AudioBridgeResponse.create().status("success"));
+      when(videoServerClient.sendVideoRoomRequest(any(), any(), any()))
+          .thenReturn(VideoRoomResponse.create().status("success"));
+
+      videoServerService.stopMeeting(meeting1Id.toString());
+
+      InOrder inOrder = inOrder(videoServerClient);
+      for (UUID handleId :
+          List.of(
+              user1AudioHandleId,
+              user1VideoOutHandleId,
+              user1VideoInHandleId,
+              user1ScreenHandleId)) {
+        inOrder
+            .verify(videoServerClient)
+            .sendHandleVideoServerRequest(
+                eq(user1SessionId.toString()), eq(handleId.toString()), any());
+      }
+      inOrder
+          .verify(videoServerClient)
+          .sendConnectionVideoServerRequest(eq(user1SessionId.toString()), any());
+      inOrder
+          .verify(videoServerClient)
+          .sendAudioBridgeRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1AudioHandleId.toString()), any());
+      verify(videoServerClient)
+          .sendVideoRoomRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1VideoHandleId.toString()), any());
+      verify(videoServerClient, times(2))
+          .sendHandleVideoServerRequest(eq(meeting1SessionId.toString()), any(), any());
+      verify(videoServerClient)
+          .sendConnectionVideoServerRequest(eq(meeting1SessionId.toString()), any());
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerMeetingRepository).deleteById(meeting1Id.toString());
+    }
+
+    @Test
+    void stopMeeting_testDestroysRoomsThroughATemporarySessionWhenTheMeetingSessionIsGone() {
+      createVideoServerMeeting(meeting1Id);
+      String audioOpaqueId = "meeting/a/" + meeting1Id;
+      String videoOpaqueId = "meeting/v/" + meeting1Id;
+      when(videoServerClient.sendAudioBridgeRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1AudioHandleId.toString()), any()))
+          .thenReturn(AudioBridgeResponse.create().status("error").error(janusError(458)));
+      when(videoServerClient.sendVideoRoomRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1VideoHandleId.toString()), any()))
+          .thenReturn(VideoRoomResponse.create().status("error").error(janusError(458)));
+      when(videoServerClient.sendHandleVideoServerRequest(
+              eq(meeting1SessionId.toString()), any(), any()))
+          .thenReturn(VideoServerResponse.create().status("error"));
+      when(videoServerClient.sendConnectionVideoServerRequest(
+              eq(meeting1SessionId.toString()), any()))
+          .thenReturn(VideoServerResponse.create().status("error"));
+      temporarySessionAttachedTo("janus.plugin.audiobridge", audioOpaqueId, "temporary-audio");
+      temporarySessionAttachedTo("janus.plugin.videoroom", videoOpaqueId, "temporary-video");
+      when(videoServerClient.sendAudioBridgeRequest(
+              eq(TEMPORARY_SESSION), eq("temporary-audio"), any()))
+          .thenReturn(
+              AudioBridgeResponse.create()
+                  .status("success")
+                  .pluginData(
+                      AudioBridgePluginData.create()
+                          .dataInfo(AudioBridgeDataInfo.create().audioBridge("destroyed"))));
+      when(videoServerClient.sendVideoRoomRequest(
+              eq(TEMPORARY_SESSION), eq("temporary-video"), any()))
+          .thenReturn(
+              VideoRoomResponse.create()
+                  .status("success")
+                  .pluginData(
+                      VideoRoomPluginData.create()
+                          .dataInfo(VideoRoomDataInfo.create().videoRoom("destroyed"))));
+
+      videoServerService.stopMeeting(meeting1Id.toString());
+
+      VideoServerMessageRequest destroyAudioRoom =
+          VideoServerMessageRequest.create()
+              .messageRequest("message")
+              .apiSecret("token")
+              .videoServerPluginRequest(
+                  AudioBridgeDestroyRequest.create()
+                      .request("destroy")
+                      .room(meeting1AudioRoomId.toString())
+                      .permanent(false));
+      VideoServerMessageRequest destroyVideoRoom =
+          VideoServerMessageRequest.create()
+              .messageRequest("message")
+              .apiSecret("token")
+              .videoServerPluginRequest(
+                  VideoRoomDestroyRequest.create()
+                      .request("destroy")
+                      .room(meeting1VideoRoomId.toString())
+                      .permanent(false));
+      verify(videoServerClient)
+          .sendAudioBridgeRequest(
+              meeting1SessionId.toString(), meeting1AudioHandleId.toString(), destroyAudioRoom);
+      verify(videoServerClient)
+          .sendAudioBridgeRequest(TEMPORARY_SESSION, "temporary-audio", destroyAudioRoom);
+      verify(videoServerClient)
+          .sendVideoRoomRequest(
+              meeting1SessionId.toString(), meeting1VideoHandleId.toString(), destroyVideoRoom);
+      verify(videoServerClient)
+          .sendVideoRoomRequest(TEMPORARY_SESSION, "temporary-video", destroyVideoRoom);
+      verify(videoServerClient, times(2)).sendVideoServerRequest(janusRequest("create"));
+      verify(videoServerClient)
+          .sendConnectionVideoServerRequest(
+              eq(TEMPORARY_SESSION), attach("janus.plugin.audiobridge", audioOpaqueId));
+      verify(videoServerClient)
+          .sendConnectionVideoServerRequest(
+              eq(TEMPORARY_SESSION), attach("janus.plugin.videoroom", videoOpaqueId));
+      verify(videoServerClient, times(2))
+          .sendConnectionVideoServerRequest(eq(TEMPORARY_SESSION), janusRequest("destroy"));
+      verify(videoServerClient, times(2))
+          .sendHandleVideoServerRequest(eq(meeting1SessionId.toString()), any(), any());
+      verify(videoServerClient)
+          .sendConnectionVideoServerRequest(eq(meeting1SessionId.toString()), any());
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerMeetingRepository).deleteById(meeting1Id.toString());
     }
 
     @Test
@@ -1697,6 +1935,58 @@ class VideoServerServiceImplTest {
               .audioHandleId(user1AudioHandleId.toString())
               .audioStreamOn(true),
           videoServerSessionUpdated);
+    }
+
+    @Test
+    void updateAudioStream_testMutesThroughATemporarySessionWhenTheMeetingHandleIsGone() {
+      VideoServerMeeting videoServerMeeting = createVideoServerMeeting(meeting1Id);
+      VideoServerSession videoServerSession =
+          VideoServerSession.create()
+              .userId(user1Id.toString())
+              .videoServerMeeting(videoServerMeeting)
+              .connectionId(user1SessionId.toString())
+              .audioHandleId(user1AudioHandleId.toString())
+              .audioStreamOn(false);
+      videoServerMeeting.videoServerSessions(List.of(videoServerSession));
+      String audioOpaqueId = "meeting/a/" + meeting1Id;
+      when(videoServerClient.sendAudioBridgeRequest(
+              eq(meeting1SessionId.toString()), eq(meeting1AudioHandleId.toString()), any()))
+          .thenReturn(AudioBridgeResponse.create().status("error").error(janusError(459)));
+      temporarySessionAttachedTo("janus.plugin.audiobridge", audioOpaqueId, "temporary-audio");
+      when(videoServerClient.sendAudioBridgeRequest(
+              eq(TEMPORARY_SESSION), eq("temporary-audio"), any()))
+          .thenReturn(
+              AudioBridgeResponse.create()
+                  .status("success")
+                  .pluginData(
+                      AudioBridgePluginData.create()
+                          .dataInfo(AudioBridgeDataInfo.create().audioBridge("success"))));
+
+      videoServerService.updateAudioStream(user1Id.toString(), meeting1Id.toString(), true);
+
+      VideoServerMessageRequest unmute =
+          VideoServerMessageRequest.create()
+              .messageRequest("message")
+              .apiSecret("token")
+              .videoServerPluginRequest(
+                  AudioBridgeMuteRequest.create()
+                      .request("unmute")
+                      .room(meeting1AudioRoomId.toString())
+                      .id(user1Id.toString()));
+      verify(videoServerClient)
+          .sendAudioBridgeRequest(
+              meeting1SessionId.toString(), meeting1AudioHandleId.toString(), unmute);
+      verify(videoServerClient)
+          .sendAudioBridgeRequest(TEMPORARY_SESSION, "temporary-audio", unmute);
+      verify(videoServerClient).sendVideoServerRequest(janusRequest("create"));
+      verify(videoServerClient)
+          .sendConnectionVideoServerRequest(
+              eq(TEMPORARY_SESSION), attach("janus.plugin.audiobridge", audioOpaqueId));
+      verify(videoServerClient)
+          .sendConnectionVideoServerRequest(eq(TEMPORARY_SESSION), janusRequest("destroy"));
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerSessionRepository).update(videoServerSession);
+      assertTrue(videoServerSession.hasAudioStreamOn());
     }
 
     @Test
@@ -3012,6 +3302,116 @@ class VideoServerServiceImplTest {
   }
 
   @Nested
+  @DisplayName("Video server down tests")
+  class VideoServerDownTests {
+
+    private VideoServerSession joinUser1(VideoServerMeeting videoServerMeeting) {
+      VideoServerSession videoServerSession =
+          VideoServerSession.create()
+              .userId(user1Id.toString())
+              .queueId(queue1Id.toString())
+              .videoServerMeeting(videoServerMeeting)
+              .connectionId(user1SessionId.toString())
+              .audioHandleId(user1AudioHandleId.toString());
+      videoServerMeeting.videoServerSessions(List.of(videoServerSession));
+      return videoServerSession;
+    }
+
+    @Test
+    void leave_afterTheVideoServerShutDown_forgetsTheSessionWithoutCallingTheVideoServer() {
+      VideoServerSession videoServerSession = joinUser1(createVideoServerMeeting(meeting1Id));
+      when(videoServerMonitor.isShutDown()).thenReturn(true);
+
+      videoServerService.destroyMeetingParticipant(user1Id.toString(), meeting1Id.toString());
+
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerSessionRepository).remove(videoServerSession);
+    }
+
+    @Test
+    void leave_fromAVideoServerThatDoesNotAnswer_keepsTheSession() {
+      joinUser1(createVideoServerMeeting(meeting1Id));
+      when(videoServerClient.sendHandleVideoServerRequest(any(), any(), any()))
+          .thenThrow(new VideoServerException("Something went wrong executing request"));
+
+      String user = user1Id.toString();
+      String meeting = meeting1Id.toString();
+
+      assertThrows(
+          VideoServerException.class,
+          () -> videoServerService.destroyMeetingParticipant(user, meeting));
+
+      verify(videoServerMeetingRepository).getById(meeting);
+      verify(videoServerClient).sendHandleVideoServerRequest(any(), any(), any());
+    }
+
+    @Test
+    void stop_onAVideoServerThatDoesNotAnswer_keepsTheMeeting() {
+      createVideoServerMeeting(meeting1Id);
+      when(videoServerClient.sendAudioBridgeRequest(any(), any(), any()))
+          .thenThrow(new VideoServerException("Something went wrong executing request"));
+
+      String meeting = meeting1Id.toString();
+
+      assertThrows(VideoServerException.class, () -> videoServerService.stopMeeting(meeting));
+
+      verify(videoServerMeetingRepository).getById(meeting);
+      verify(videoServerClient).sendAudioBridgeRequest(any(), any(), any());
+    }
+
+    @Test
+    void stop_afterTheVideoServerShutDown_forgetsTheMeetingWithoutCallingTheVideoServer() {
+      createVideoServerMeeting(meeting1Id);
+      when(videoServerMonitor.isShutDown()).thenReturn(true);
+
+      videoServerService.stopMeeting(meeting1Id.toString());
+
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerMeetingRepository).deleteById(meeting1Id.toString());
+    }
+
+    @Test
+    void leave_fromARestartedVideoServerThatNoLongerHasTheSession_stillForgetsIt() {
+      VideoServerSession videoServerSession = joinUser1(createVideoServerMeeting(meeting1Id));
+      VideoServerResponse noSuchSession = VideoServerResponse.create().status("error");
+      when(videoServerClient.sendHandleVideoServerRequest(any(), any(), any()))
+          .thenReturn(noSuchSession);
+      when(videoServerClient.sendConnectionVideoServerRequest(any(), any()))
+          .thenReturn(noSuchSession);
+
+      videoServerService.destroyMeetingParticipant(user1Id.toString(), meeting1Id.toString());
+
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerClient, times(4)).sendHandleVideoServerRequest(any(), any(), any());
+      verify(videoServerClient).sendConnectionVideoServerRequest(any(), any());
+      verify(videoServerSessionRepository).remove(videoServerSession);
+    }
+
+    @Test
+    void stop_onARestartedVideoServerThatNoLongerHasTheMeeting_stillForgetsIt() {
+      createVideoServerMeeting(meeting1Id);
+      VideoServerResponse noSuchSession = VideoServerResponse.create().status("error");
+      when(videoServerClient.sendAudioBridgeRequest(any(), any(), any()))
+          .thenReturn(AudioBridgeResponse.create().status("error"));
+      when(videoServerClient.sendVideoRoomRequest(any(), any(), any()))
+          .thenReturn(VideoRoomResponse.create().status("error"));
+      when(videoServerClient.sendHandleVideoServerRequest(any(), any(), any()))
+          .thenReturn(noSuchSession);
+      when(videoServerClient.sendConnectionVideoServerRequest(any(), any()))
+          .thenReturn(noSuchSession);
+
+      videoServerService.stopMeeting(meeting1Id.toString());
+
+      verify(videoServerMeetingRepository).getById(meeting1Id.toString());
+      verify(videoServerClient).sendAudioBridgeRequest(any(), any(), any());
+      verify(videoServerClient).sendVideoRoomRequest(any(), any(), any());
+      verify(videoServerClient, times(2)).sendHandleVideoServerRequest(any(), any(), any());
+      verify(videoServerClient).sendConnectionVideoServerRequest(any(), any());
+      verify(videoServerMeetingRepository).deleteById(meeting1Id.toString());
+    }
+  }
+
+  @Nested
   @DisplayName("Health check tests")
   class HealthCheckTests {
 
@@ -3021,6 +3421,7 @@ class VideoServerServiceImplTest {
             videoServerClient,
             videoServerMeetingRepository,
             videoServerSessionRepository,
+            videoServerMonitor,
             clock);
 
     @Test

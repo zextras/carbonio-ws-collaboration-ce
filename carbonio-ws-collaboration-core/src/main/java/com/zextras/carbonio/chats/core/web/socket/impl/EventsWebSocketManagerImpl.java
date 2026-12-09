@@ -17,7 +17,7 @@ import com.zextras.carbonio.async.model.DomainEvent;
 import com.zextras.carbonio.async.model.EventType;
 import com.zextras.carbonio.async.model.WebsocketConnected;
 import com.zextras.carbonio.chats.core.cache.CacheVideoServerSession;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.MessageBrokerVideoserverHealthMonitor;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.core.service.ParticipantService;
@@ -47,7 +47,7 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
   private final ParticipantService participantService;
   private final WsActionRouter wsActionRouter;
   private final WsPresenceManager wsPresenceManager;
-  private final MessageBrokerVideoserverHealthMonitor healthMonitor;
+  private final VideoServerMonitor videoServerMonitor;
 
   @Inject
   public EventsWebSocketManagerImpl(
@@ -58,7 +58,7 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
       WsActionRouter wsActionRouter,
       WsPresenceManager wsPresenceManager,
       EventWebSocketSessions sessions,
-      MessageBrokerVideoserverHealthMonitor healthMonitor) {
+      VideoServerMonitor videoServerMonitor) {
     this.objectMapper = objectMapper;
     this.migrator = migrator;
     this.cacheVideoServerSession = cacheVideoServerSession;
@@ -66,7 +66,7 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
     this.wsActionRouter = wsActionRouter;
     this.wsPresenceManager = wsPresenceManager;
     this.sessions = sessions;
-    this.healthMonitor = healthMonitor;
+    this.videoServerMonitor = videoServerMonitor;
   }
 
   @Override
@@ -80,7 +80,7 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
     session
         .getAsyncRemote()
         .sendObject(migrator.downgradeIfNeeded(wsConnected, versionOf(session)));
-    healthMonitor.notifyIfUnavailable(session);
+    videoServerMonitor.notifyIfUnavailable(session);
     wsPresenceManager.onConnect(userIdOf(session), session);
   }
 

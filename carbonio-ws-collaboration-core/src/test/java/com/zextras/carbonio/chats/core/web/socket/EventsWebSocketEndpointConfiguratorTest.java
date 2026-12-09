@@ -17,7 +17,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
 import com.zextras.carbonio.chats.core.cache.CacheVideoServerSession;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.MessageBrokerVideoserverHealthMonitor;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import com.zextras.carbonio.chats.core.service.ParticipantService;
 import com.zextras.carbonio.chats.core.service.presence.WsPresenceManager;
@@ -45,7 +45,7 @@ class EventsWebSocketEndpointConfiguratorTest {
             mock(WsActionRouter.class),
             mock(WsPresenceManager.class),
             mock(EventWebSocketSessions.class),
-            mock(MessageBrokerVideoserverHealthMonitor.class));
+            mock(VideoServerMonitor.class));
 
     assertDoesNotThrow(() -> new EventsWebSocketEndpointConfigurator(manager));
   }
@@ -68,7 +68,7 @@ class EventsWebSocketEndpointConfiguratorTest {
             mock(WsActionRouter.class),
             mock(WsPresenceManager.class),
             mock(EventWebSocketSessions.class),
-            mock(MessageBrokerVideoserverHealthMonitor.class)));
+            mock(VideoServerMonitor.class)));
   }
 
   private Map<String, Object> handshake(Object httpSession) {

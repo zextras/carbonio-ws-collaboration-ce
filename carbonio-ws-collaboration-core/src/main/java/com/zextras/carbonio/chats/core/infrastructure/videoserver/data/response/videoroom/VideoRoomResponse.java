@@ -103,6 +103,14 @@ public class VideoRoomResponse {
   }
 
   @JsonIgnore
+  public String getPluginErrorCode() {
+    return Optional.ofNullable(getPluginData())
+        .map(VideoRoomPluginData::getDataInfo)
+        .map(VideoRoomDataInfo::getErrorCode)
+        .orElse(null);
+  }
+
+  @JsonIgnore
   public String getVideoRoom() {
     return Optional.ofNullable(getPluginData())
         .map(VideoRoomPluginData::getDataInfo)

@@ -72,8 +72,8 @@ class MeetingApiIT {
   private final IntegrationTestUtils integrationTestUtils;
   private final VideoServerMockServer videoServerMockServer;
   private final com.zextras.carbonio.chats.core.infrastructure.videoserver
-          .MessageBrokerVideoserverHealthMonitor
-      healthMonitor;
+          .VideoServerMonitor
+      videoServerMonitor;
   private final SystemEventRepository systemEventRepository;
   private final Database database;
 
@@ -86,8 +86,8 @@ class MeetingApiIT {
       IntegrationTestUtils integrationTestUtils,
       VideoServerMockServer videoServerMockServer,
       com.zextras.carbonio.chats.core.infrastructure.videoserver
-              .MessageBrokerVideoserverHealthMonitor
-          healthMonitor,
+              .VideoServerMonitor
+          videoServerMonitor,
       SystemEventRepository systemEventRepository,
       Database database) {
     this.dispatcher = dispatcher;
@@ -96,7 +96,7 @@ class MeetingApiIT {
     this.objectMapper = objectMapper;
     this.integrationTestUtils = integrationTestUtils;
     this.videoServerMockServer = videoServerMockServer;
-    this.healthMonitor = healthMonitor;
+    this.videoServerMonitor = videoServerMonitor;
     this.systemEventRepository = systemEventRepository;
     this.database = database;
     this.dispatcher.getRegistry().addSingletonResource(meetingsApi);
@@ -104,7 +104,7 @@ class MeetingApiIT {
 
   @org.junit.jupiter.api.BeforeEach
   void setupActiveSessions() {
-    healthMonitor.notifyVideoServerReady("janus");
+    videoServerMonitor.onHeartbeat("janus");
   }
 
   private static UUID user1Id;

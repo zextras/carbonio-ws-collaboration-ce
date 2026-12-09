@@ -35,6 +35,11 @@ public interface EventDispatcher extends HealthIndicator {
    * @param event event to deliver
    */
   void sendWsEvent(List<String> usersIds, WsEvent event);
+  default void sendVideoServerStarted(String emitter) {
+    sendVideoServerHeartbeat(emitter);
+  }
+
+  void sendVideoServerShutdown(String emitter);
 
   void stop();
 }

@@ -34,6 +34,7 @@ import com.zextras.carbonio.chats.core.service.MeetingService;
 import com.zextras.carbonio.chats.core.service.ParticipantService;
 import com.zextras.carbonio.chats.core.service.impl.MeetingServiceImpl;
 import com.zextras.carbonio.chats.core.service.impl.ParticipantServiceImpl;
+import com.zextras.carbonio.chats.core.service.impl.StaleParticipantCleanupJob;
 import com.zextras.carbonio.chats.core.web.api.MeetingsApiServiceImpl;
 import com.zextras.carbonio.chats.core.web.api.mapper.MeetingMapper;
 import com.zextras.carbonio.chats.core.web.api.mapper.ParticipantMapper;
@@ -60,6 +61,7 @@ public class MeetingModule extends AbstractModule {
     bind(VideoServerSessionRepository.class).to(EbeanVideoServerSessionRepository.class);
     bind(VideoServerEventListener.class);
     bind(CacheVideoServerSession.class);
+    bind(StaleParticipantCleanupJob.class);
   }
 
   protected Class<? extends MeetingsApiService> meetingsApiService() {

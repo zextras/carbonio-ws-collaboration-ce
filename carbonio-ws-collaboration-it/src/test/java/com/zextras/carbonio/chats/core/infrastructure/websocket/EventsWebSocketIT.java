@@ -26,7 +26,7 @@ import com.zextras.carbonio.async.model.WebsocketConnected;
 import com.zextras.carbonio.chats.core.cache.CacheVideoServerSession;
 import com.zextras.carbonio.chats.core.infrastructure.authentication.AuthenticationService;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.MessageBrokerVideoserverHealthMonitor;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.core.repository.WsPresenceRepository;
 import com.zextras.carbonio.chats.core.service.ParticipantService;
@@ -105,7 +105,7 @@ class EventsWebSocketIT {
   private final WsPresenceRepository wsPresenceRepository;
   private final SessionPingManager pingManager =
       new SessionPingManager(mock(ScheduledExecutorService.class));
-  private final MessageBrokerVideoserverHealthMonitor healthMonitor;
+  private final VideoServerMonitor videoServerMonitor;
   private final ConnectionFactory connectionFactory;
   private EventListener eventListener;
 
@@ -132,9 +132,7 @@ class EventsWebSocketIT {
     this.wsPresenceManager = wsPresenceManager;
     this.wsPresenceRepository = wsPresenceRepository;
     this.connectionFactory = connectionFactory;
-    this.healthMonitor =
-        new MessageBrokerVideoserverHealthMonitor(
-            sessions, objectMapper, Clock.fixed(Instant.now(), ZoneOffset.UTC));
+    this.videoServerMonitor = new VideoServerMonitor(sessions, objectMapper, Clock.systemUTC());
   }
 
   @BeforeAll
@@ -149,10 +147,13 @@ class EventsWebSocketIT {
   @BeforeEach
   void setUp() throws Exception {
     await().atMost(Duration.ofSeconds(5)).until(eventDispatcher::isAlive);
-    healthMonitor.notifyVideoServerReady("janus");
+    videoServerMonitor.onHeartbeat("janus");
     eventListener =
         new EventListener(
-            connectionFactory.newConnection(), sessions, websocketVersionMigrator, healthMonitor);
+            connectionFactory.newConnection(),
+            sessions,
+            websocketVersionMigrator,
+            videoServerMonitor);
     eventListener.start();
   }
 
@@ -177,7 +178,7 @@ class EventsWebSocketIT {
 
     @Test
     void sessionOpenedWhileMeetingMediaIsRefused_isToldTheBrokerIsDisconnected() {
-      healthMonitor.notifyBrokerDown();
+      videoServerMonitor.onBrokerLost();
       var clientContext = new ClientContextWithoutVersion();
       var client = clientContext.client();
       try (Session ignored = createSession(clientContext)) {
@@ -632,7 +633,7 @@ class EventsWebSocketIT {
             wsActionRouter,
             wsPresenceManager,
             serverSessions,
-            healthMonitor);
+            videoServerMonitor);
 
     ServletContextHandler context = new ServletContextHandler(ServletContextHandler.SESSIONS);
     context.setContextPath("/");

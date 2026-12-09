@@ -19,7 +19,7 @@ import com.rabbitmq.client.ConnectionFactory;
 import com.zextras.carbonio.async.model.DomainEvent;
 import com.zextras.carbonio.async.model.EventType;
 import com.zextras.carbonio.chats.core.infrastructure.event.impl.EventDispatcherRabbitMq;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.MessageBrokerVideoserverHealthMonitor;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import com.zextras.carbonio.chats.core.infrastructure.websocket.SessionPingManager;
 import com.zextras.carbonio.chats.core.web.socket.EventListener;
@@ -45,8 +45,7 @@ class EventListenerRecoveryIT {
   private static final DomainEvent EVENT = DomainEvent.create().type(EventType.PONG);
 
   private final ObjectMapper objectMapper = new ObjectMapper();
-  private final MessageBrokerVideoserverHealthMonitor healthMonitor =
-      mock(MessageBrokerVideoserverHealthMonitor.class);
+  private final VideoServerMonitor videoServerMonitor = mock(VideoServerMonitor.class);
   private final RabbitMqBroker broker;
   private final ConnectionFactory factory;
   private String json;
@@ -73,8 +72,14 @@ class EventListenerRecoveryIT {
     return async;
   }
 
-  private List<String> userEventQueues() throws Exception {
-    return broker.queues().stream().filter(name -> name.startsWith("amq.gen-")).toList();
+  private List<String> consumedUserEventQueues() throws Exception {
+    return broker
+        .rabbitmqctl("list_queues", "--quiet", "--no-table-headers", "name", "consumers")
+        .lines()
+        .map(line -> line.strip().split("\\s+"))
+        .filter(queue -> queue[0].startsWith("amq.gen-") && !"0".equals(queue[1]))
+        .map(queue -> queue[0])
+        .toList();
   }
 
   @BeforeEach
@@ -87,7 +92,7 @@ class EventListenerRecoveryIT {
             factory.newConnection(),
             sessions,
             new WebsocketVersionMigrator(objectMapper),
-            healthMonitor);
+            videoServerMonitor);
     listener.start();
     dispatcher = new EventDispatcherRabbitMq(factory.newConnection(), objectMapper);
   }
@@ -99,9 +104,19 @@ class EventListenerRecoveryIT {
   }
 
   private void reconnectEverything() throws Exception {
+    String beforeTheDrop = consumedUserEventQueues().getFirst();
     broker.rabbitmqctl("close_all_connections", "test");
-    verify(healthMonitor, timeout(5000)).notifyBrokerDown();
-    verify(healthMonitor, timeout(10000)).notifyBrokerRecovered();
+    await()
+        .atMost(Duration.ofSeconds(5))
+        .untilAsserted(() -> verify(videoServerMonitor).onBrokerLost());
+    await()
+        .atMost(Duration.ofSeconds(10))
+        .untilAsserted(() -> verify(videoServerMonitor).onBrokerRecovered());
+    await()
+        .atMost(Duration.ofSeconds(10))
+        .until(
+            this::consumedUserEventQueues,
+            queues -> queues.size() == 1 && !queues.contains(beforeTheDrop));
     await().atMost(Duration.ofSeconds(10)).until(dispatcher::isAlive);
   }
 
@@ -137,13 +152,15 @@ class EventListenerRecoveryIT {
   @Test
   void afterTheBrokerDeletesTheQueue_eachEventFlowsOnceAgain_evenAfterAReconnect()
       throws Exception {
-    String deleted = userEventQueues().getFirst();
+    String deleted = consumedUserEventQueues().getFirst();
 
     broker.rabbitmqctl("delete_queue", deleted);
 
     await()
         .atMost(Duration.ofSeconds(10))
-        .until(this::userEventQueues, queues -> queues.size() == 1 && !queues.contains(deleted));
+        .until(
+            this::consumedUserEventQueues,
+            queues -> queues.size() == 1 && !queues.contains(deleted));
     dispatcher.sendToUserExchange(USER_A, EVENT);
     verify(remote, timeout(5000)).sendText(json);
 

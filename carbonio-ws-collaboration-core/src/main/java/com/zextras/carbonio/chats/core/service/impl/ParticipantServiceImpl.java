@@ -22,6 +22,7 @@ import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import com.zextras.carbonio.chats.core.data.entity.Participant;
 import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
+import com.zextras.carbonio.chats.core.data.model.StaleParticipant;
 import com.zextras.carbonio.chats.core.data.type.JoinStatus;
 import com.zextras.carbonio.chats.core.data.type.RoomType;
 import com.zextras.carbonio.chats.core.exception.BadRequestException;
@@ -43,6 +44,7 @@ import com.zextras.carbonio.chats.model.MediaStreamSettingsDto;
 import com.zextras.carbonio.chats.model.SubscriptionUpdatesDto;
 import jakarta.annotation.Nullable;
 import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -269,6 +271,28 @@ public class ParticipantServiceImpl implements ParticipantService {
                                 participant.getMeeting(),
                                 room,
                                 UUID.fromString(participant.getUserId()))));
+  }
+
+  @Override
+  public void removeStaleParticipants(Duration staleParticipantAge) {
+    participantRepository
+        .claimStaleParticipants(staleParticipantAge)
+        .forEach(this::removeStaleParticipant);
+  }
+
+  private void removeStaleParticipant(StaleParticipant participant) {
+    try {
+      removeMeetingParticipant(UUID.fromString(participant.queueId()));
+      ChatsLogger.info(
+          String.format(
+              "Removed stale participant '%s' from meeting '%s'",
+              participant.userId(), participant.meetingId()));
+    } catch (Exception e) {
+      ChatsLogger.warn(
+          String.format(
+              "Unable to remove inactive participant '%s' from meeting '%s': %s",
+              participant.userId(), participant.meetingId(), e.getMessage()));
+    }
   }
 
   /**

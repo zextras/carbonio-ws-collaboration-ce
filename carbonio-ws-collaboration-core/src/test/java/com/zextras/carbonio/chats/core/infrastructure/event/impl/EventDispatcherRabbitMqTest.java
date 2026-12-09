@@ -189,6 +189,15 @@ class EventDispatcherRabbitMqTest {
   }
 
   @Test
+  void sendVideoServerShutdown_publishesOneMessageMarkingTheVideoServerShutDown() throws Exception {
+    dispatcher.sendVideoServerShutdown("vs-1");
+
+    assertEquals(
+        Map.of("videoserver", "vs-1", "videoserver-shutdown", true),
+        published(1).getFirst().getHeaders());
+  }
+
+  @Test
   void publishing_declaresNeitherTheExchangeNorAQueue() throws Exception {
     dispatcher.sendToUserExchange(USER_A, EVENT);
     dispatcher.sendToUserQueue(USER_A, "session-1", EVENT);
@@ -235,7 +244,8 @@ class EventDispatcherRabbitMqTest {
       slowBroker.countDown();
     }
 
-    published(1 + 10_000);
+    dispatcher.stop();
+    verify(channel, times(1 + 10_000)).basicPublish(eq("wsc.events"), eq(""), any(), any());
     verify(channel, never())
         .basicPublish(
             anyString(),

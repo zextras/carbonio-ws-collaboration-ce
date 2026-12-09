@@ -1,5 +1,5 @@
 pkgname="carbonio-ws-collaboration-ce"
-pkgver="1.15.9"
+pkgver="1.16.2"
 pkgrel="1"
 pkgdesc="Workstream Collaboration for Carbonio CE"
 maintainer="Zextras <packages@zextras.com>"
@@ -38,7 +38,7 @@ source=(
 sha256sums=(
   'e9f6604fd073a5cf3cf9b448d6f9f372a64e23f84fc26d7a0fac6d55b11f0c6a'
   'SKIP'
-  '289e7c2c572949e93388812d912231914d85c604331172cfd8e3fe666bfd04b1'
+  'ca8de80622da5671a381696c42e95ae78c885480113ec58602b9059ea4d7b31c'
   '007fcbd0b55a0d2caf6394cb1f22d88ba204d3a65fb4a6e236a0884e95a4f53a'
   'a603c902deb73d530a07e9293ce77fe2e0de469c5e30a31e18b8815ef7eb19de'
   'e509ef59c184a6f0bbe8eac2ac7206324fdf244863b9bbca5f76cf4576bf6228'

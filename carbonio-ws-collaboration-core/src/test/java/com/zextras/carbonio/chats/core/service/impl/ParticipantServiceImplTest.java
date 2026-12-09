@@ -34,6 +34,7 @@ import com.zextras.carbonio.async.model.MeetingParticipantLeftReason;
 import com.zextras.carbonio.async.model.MeetingParticipantUplinkStatusChanged;
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
 import com.zextras.carbonio.chats.core.data.entity.*;
+import com.zextras.carbonio.chats.core.data.model.StaleParticipant;
 import com.zextras.carbonio.chats.core.data.type.JoinStatus;
 import com.zextras.carbonio.chats.core.data.type.MeetingType;
 import com.zextras.carbonio.chats.core.data.type.RoomType;
@@ -57,6 +58,7 @@ import com.zextras.carbonio.chats.model.MediaStreamSettingsDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto.TypeEnum;
 import jakarta.ws.rs.core.Response.Status;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -524,6 +526,54 @@ class ParticipantServiceImplTest {
           participantRepository,
           videoServerService,
           eventDispatcher);
+    }
+  }
+
+  @Nested
+  class StaleParticipantCleanupTests {
+
+    private static final Duration THRESHOLD = Duration.ofHours(12);
+
+    @BeforeEach
+    void claimTwoStaleParticipants() {
+      when(participantRepository.claimStaleParticipants(THRESHOLD))
+          .thenReturn(
+              List.of(
+                  new StaleParticipant(
+                      permanentMeetingId.toString(), user1Id.toString(), user1Queue1.toString()),
+                  new StaleParticipant(
+                      permanentMeetingId.toString(), user2Id.toString(), user2Queue1.toString())));
+      when(participantRepository.getByQueueId(user1Queue1.toString()))
+          .thenReturn(Optional.of(participant1Session1.meeting(permanentMeeting)));
+      when(participantRepository.getByQueueId(user2Queue1.toString()))
+          .thenReturn(Optional.of(participant2Session1.meeting(permanentMeeting)));
+      when(roomRepository.getById(roomId.toString())).thenReturn(Optional.of(room));
+      when(participantRepository.getByMeetingId(permanentMeetingId.toString()))
+          .thenReturn(List.of(participant4Session1));
+    }
+
+    @Test
+    void removesEveryClaimedParticipantThroughTheNormalLeavePath() {
+      participantService.removeStaleParticipants(THRESHOLD);
+
+      verify(videoServerService)
+          .destroyMeetingParticipant(user1Id.toString(), permanentMeetingId.toString());
+      verify(videoServerService)
+          .destroyMeetingParticipant(user2Id.toString(), permanentMeetingId.toString());
+      verify(participantRepository).remove(participant1Session1);
+      verify(participantRepository).remove(participant2Session1);
+    }
+
+    @Test
+    void aFailedRemovalKeepsThatParticipantAndDoesNotBlockTheNext() {
+      doThrow(new VideoServerException("unreachable"))
+          .when(videoServerService)
+          .destroyMeetingParticipant(user1Id.toString(), permanentMeetingId.toString());
+
+      participantService.removeStaleParticipants(THRESHOLD);
+
+      verify(participantRepository, never()).remove(participant1Session1);
+      verify(participantRepository).remove(participant2Session1);
     }
   }
 
