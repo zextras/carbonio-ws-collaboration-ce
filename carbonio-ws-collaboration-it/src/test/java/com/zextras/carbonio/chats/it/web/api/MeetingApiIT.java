@@ -71,8 +71,7 @@ class MeetingApiIT {
   private final ObjectMapper objectMapper;
   private final IntegrationTestUtils integrationTestUtils;
   private final VideoServerMockServer videoServerMockServer;
-  private final com.zextras.carbonio.chats.core.infrastructure.videoserver
-          .VideoServerMonitor
+  private final com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor
       videoServerMonitor;
   private final SystemEventRepository systemEventRepository;
   private final Database database;
@@ -85,8 +84,7 @@ class MeetingApiIT {
       ObjectMapper objectMapper,
       IntegrationTestUtils integrationTestUtils,
       VideoServerMockServer videoServerMockServer,
-      com.zextras.carbonio.chats.core.infrastructure.videoserver
-              .VideoServerMonitor
+      com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor
           videoServerMonitor,
       SystemEventRepository systemEventRepository,
       Database database) {
