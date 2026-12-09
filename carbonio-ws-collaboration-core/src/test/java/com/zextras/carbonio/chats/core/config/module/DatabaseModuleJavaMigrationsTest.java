@@ -28,11 +28,11 @@ class DatabaseModuleJavaMigrationsTest {
       new MessageDispatcherCredentials("localhost", 5432, null, null, null);
 
   @Test
-  @DisplayName("Provides the Java migrations 1.4.2 and 2.0.1 in order")
+  @DisplayName("Provides the Java migrations 1.4.2, 1.4.3 and 2.0.1 in order")
   void versions() {
     List<String> versions =
         module.javaMigrations(credentials).stream().map(m -> m.getVersion().getVersion()).toList();
-    assertEquals(List.of("1.4.2", "2.0.1"), versions);
+    assertEquals(List.of("1.4.2", "1.4.3", "2.0.1"), versions);
   }
 
   @Test
