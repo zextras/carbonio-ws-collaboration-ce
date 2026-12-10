@@ -72,7 +72,7 @@ SPDX-License-Identifier: AGPL-3.0-only
              codebase, so it must now be declared explicitly. -->
         <io.vavr.version>0.11.0</io.vavr.version>
         <!-- Jetty -->
-        <org.eclipse.jetty.version>12.0.19</org.eclipse.jetty.version>
+        <org.eclipse.jetty.version>12.0.36</org.eclipse.jetty.version>
         <org.eclipse.jetty.servlet.version>12.0.19</org.eclipse.jetty.servlet.version>
         <org.eclipse.jetty.websocket.version>12.0.19</org.eclipse.jetty.websocket.version>
         <!-- Guice -->
