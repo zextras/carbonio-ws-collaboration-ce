@@ -66,7 +66,7 @@ SPDX-License-Identifier: AGPL-3.0-only
         <!-- Storages -->
         <storages-sdk.version>0.0.16</storages-sdk.version>
         <!-- Previewer -->
-        <preview-sdk.version>3.1.7-1</preview-sdk.version>
+        <preview-sdk.version>3.1.13-1</preview-sdk.version>
         <!-- Vavr: was a transitive dependency of the old carbonio-preview-sdk (not depended on by
              the new REST SDK), but io.vavr.control.Option/Try are used directly across this
              codebase, so it must now be declared explicitly. -->
@@ -78,8 +78,8 @@ SPDX-License-Identifier: AGPL-3.0-only
         <!-- Guice -->
         <com.google.inject.version>7.0.0</com.google.inject.version>
         <!-- Rest easy -->
-        <org.jboss.resteasy.version>7.0.2.Final</org.jboss.resteasy.version>
-        <resteasy.guice>1.0.0.Alpha1</resteasy.guice>
+        <org.jboss.resteasy.version>7.0.6.Final</org.jboss.resteasy.version>
+        <resteasy.guice>1.0.0.Beta1</resteasy.guice>
         <jakarta.ws.rs.version>4.0.0</jakarta.ws.rs.version>
         <!-- Ebean -->
         <io.ebean.version>15.11.0</io.ebean.version>
@@ -88,20 +88,20 @@ SPDX-License-Identifier: AGPL-3.0-only
         <com.zaxxer.HikariCP.version>6.3.3</com.zaxxer.HikariCP.version>
         <org.postgresql.version>42.7.11</org.postgresql.version>
         <!-- Logging -->
-        <org.slf4j-api.version>2.0.18</org.slf4j-api.version>
+        <org.slf4j-api.version>2.0.20</org.slf4j-api.version>
         <logback-classic.version>1.6.8</logback-classic.version>
         <!-- Jackson -->
         <com.fasterxml.jackson.version>2.23.0</com.fasterxml.jackson.version>
         <com.fasterxml.jackson.annotations.version>2.23</com.fasterxml.jackson.annotations.version>
-        <org.openapitools.jackson-databind-nullable.version>0.2.10</org.openapitools.jackson-databind-nullable.version>
+        <org.openapitools.jackson-databind-nullable.version>0.2.13</org.openapitools.jackson-databind-nullable.version>
         <!-- Utilities -->
         <org.apache.commons.lang3.version>3.22.0</org.apache.commons.lang3.version>
         <org.apache.commons.text.version>1.15.0</org.apache.commons.text.version>
         <com.vdurmont.version>3.1.0</com.vdurmont.version>
         <org.yaml.version>2.7</org.yaml.version>
         <!-- Open api-->
-        <io.swagger.version>1.6.16</io.swagger.version>
-        <org.hibernate.validator.version>8.0.3.Final</org.hibernate.validator.version>
+        <io.swagger.version>1.6.17</io.swagger.version>
+        <org.hibernate.validator.version>8.0.6.Final</org.hibernate.validator.version>
         <!-- @Nullable annotation -->
         <com.google.code.findbugs.jsr305.version>3.0.2</com.google.code.findbugs.jsr305.version>
         <!-- Consul -->
@@ -126,10 +126,10 @@ SPDX-License-Identifier: AGPL-3.0-only
         <org.mock-server.version>5.15.0</org.mock-server.version>
         <org.awaitility.version>4.4.0</org.awaitility.version>
         <!-- Plugins -->
-        <maven-jar-plugin.version>3.5.0</maven-jar-plugin.version>
+        <maven-jar-plugin.version>3.5.1</maven-jar-plugin.version>
         <maven-resources-plugin.version>3.5.0</maven-resources-plugin.version>
         <maven-surefire-plugin.version>3.6.1</maven-surefire-plugin.version>
-        <jacoco-maven-plugin.version>0.8.15</jacoco-maven-plugin.version>
+        <jacoco-maven-plugin.version>0.8.16</jacoco-maven-plugin.version>
         <maven-failsafe-plugin.version>3.6.1</maven-failsafe-plugin.version>
         <ebean-maven-plugin.version>15.12.0</ebean-maven-plugin.version>
         <versions-maven-plugin.version>2.26.0</versions-maven-plugin.version>
