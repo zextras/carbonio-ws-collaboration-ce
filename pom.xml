@@ -47,7 +47,7 @@ SPDX-License-Identifier: AGPL-3.0-only
     <properties>
         <!-- Maven CI Friendly properties -->
         <revision>1.16.3</revision>
-        <changelist>-1</changelist>
+        <changelist>-poc-livekit</changelist>
         <!-- Dependencies -->
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
