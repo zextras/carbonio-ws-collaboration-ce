@@ -18,7 +18,6 @@ import com.zextras.carbonio.chats.core.data.entity.FileMetadata;
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.RoomUserSettings;
-import com.zextras.carbonio.chats.core.data.entity.VideoServerMeeting;
 import com.zextras.carbonio.chats.core.data.type.FileMetadataType;
 import com.zextras.carbonio.chats.core.data.type.MeetingType;
 import com.zextras.carbonio.chats.core.repository.FileMetadataRepository;
@@ -72,6 +71,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.mockserver.verify.VerificationTimes;
 
 @ApiIntegrationTest
 public class RoomsApiIT {
@@ -1639,44 +1639,6 @@ public class RoomsApiIT {
       mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
       mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user3Id.toString(), true);
 
-      meetingTestUtils.insertVideoServerMeeting(
-          meetingId.toString(),
-          "connectionId",
-          "audioHandleId",
-          "videoHandleId",
-          "audioRoomId",
-          "videoRoomId");
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/videoHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"destroy\",\"room\":\"videoRoomId\",\"permanent\":false},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\",\"plugindata\":{\"data\":{\"videoroom\":\"destroyed\"}}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/audioHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"destroy\",\"room\":\"audioRoomId\",\"permanent\":false},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\",\"plugindata\":{\"data\":{\"audiobridge\":\"destroyed\"}}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/audioHandleId",
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/videoHandleId",
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId",
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-
       MockHttpResponse response = dispatcher.delete(url(roomId), user1Token);
       assertEquals(204, response.getStatus());
       assertEquals(0, response.getOutput().length);
@@ -1684,6 +1646,11 @@ public class RoomsApiIT {
       assertTrue(roomUserSettingsRepository.getByRoomId(roomId.toString()).isEmpty());
       assertTrue(meetingTestUtils.getMeetingById(meetingId).isEmpty());
       assertTrue(meetingTestUtils.getParticipant(meetingId, "user3Queue").isEmpty());
+      videoServerMockServer.verify(
+          videoServerMockServer.roomServiceRequest(
+              VideoServerMockServer.DELETE_ROOM,
+              String.format("{\"room\":\"%s\"}", meetingId)),
+          VerificationTimes.once());
     }
 
     @Nested
@@ -2943,54 +2910,6 @@ public class RoomsApiIT {
                   ParticipantBuilder.create(user3Id, "user3Queue")));
       integrationTestUtils.updateRoom(roomEntity.meetingId(meetingId.toString()));
 
-      VideoServerMeeting videoServerMeeting =
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId");
-      meetingTestUtils.insertVideoServerSession(
-          videoServerMeeting,
-          user2Id.toString(),
-          user2Queue,
-          "connection_" + user2Queue,
-          "audioHandleId_" + user2Queue,
-          "videoOutHandleId_" + user2Queue,
-          "videoInHandleId_" + user2Queue,
-          "screenHandleId_" + user2Queue);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/audioHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/videoInHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/videoOutHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/screenHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue,
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-
       mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
       String hopedXmppAffiliationMessage =
           String.format(
@@ -3042,82 +2961,6 @@ public class RoomsApiIT {
               true);
       integrationTestUtils.updateRoom(roomEntity.meetingId(meetingId.toString()));
 
-      meetingTestUtils.insertVideoServerSession(
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId"),
-          user2Id.toString(),
-          user2Queue,
-          "connection_" + user2Queue,
-          "audioHandleId_" + user2Queue,
-          "videoOutHandleId_" + user2Queue,
-          "videoInHandleId_" + user2Queue,
-          "screenHandleId_" + user2Queue);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/audioHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/videoInHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/videoOutHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/screenHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue,
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/videoHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"destroy\",\"room\":\"videoRoomId\",\"permanent\":false},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\",\"plugindata\":{\"data\":{\"videoroom\":\"destroyed\"}}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/audioHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"destroy\",\"room\":\"audioRoomId\",\"permanent\":false},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\",\"plugindata\":{\"data\":{\"audiobridge\":\"destroyed\"}}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/audioHandleId",
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/videoHandleId",
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId",
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-
       mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
       String hopedXmppAffiliationMessage =
           String.format(
@@ -3143,6 +2986,11 @@ public class RoomsApiIT {
               .filter(s -> s.getUserId().equals(user2Id.toString()))
               .findAny()
               .isEmpty());
+      videoServerMockServer.verify(
+          videoServerMockServer.roomServiceRequest(
+              VideoServerMockServer.DELETE_ROOM,
+              String.format("{\"room\":\"%s\"}", meetingId)),
+          VerificationTimes.once());
     }
 
     @Test

@@ -8,13 +8,11 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import com.zextras.carbonio.chats.core.data.entity.Participant;
-import com.zextras.carbonio.chats.core.data.entity.VideoServerMeeting;
-import com.zextras.carbonio.chats.core.data.entity.VideoServerSession;
 import com.zextras.carbonio.chats.core.data.type.MeetingType;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.impl.VideoServerServiceImpl;
 import com.zextras.carbonio.chats.core.repository.MeetingRepository;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
-import com.zextras.carbonio.chats.core.repository.VideoServerMeetingRepository;
-import com.zextras.carbonio.chats.core.repository.VideoServerSessionRepository;
 import com.zextras.carbonio.chats.it.entity.ParticipantBuilder;
 import java.util.List;
 import java.util.Optional;
@@ -25,19 +23,16 @@ public class MeetingTestUtils {
 
   private final MeetingRepository meetingRepository;
   private final ParticipantRepository participantRepository;
-  private final VideoServerMeetingRepository videoServerMeetingRepository;
-  private final VideoServerSessionRepository videoServerSessionRepository;
+  private final VideoServerMonitor videoServerMonitor;
 
   @Inject
   public MeetingTestUtils(
       MeetingRepository meetingRepository,
       ParticipantRepository participantRepository,
-      VideoServerMeetingRepository videoServerMeetingRepository,
-      VideoServerSessionRepository videoServerSessionRepository) {
+      VideoServerMonitor videoServerMonitor) {
     this.meetingRepository = meetingRepository;
     this.participantRepository = participantRepository;
-    this.videoServerMeetingRepository = videoServerMeetingRepository;
-    this.videoServerSessionRepository = videoServerSessionRepository;
+    this.videoServerMonitor = videoServerMonitor;
   }
 
   public UUID generateAndSaveMeeting(UUID roomId, List<ParticipantBuilder> participantBuilders) {
@@ -73,42 +68,22 @@ public class MeetingTestUtils {
     return participantRepository.getById(meetingId.toString(), userId);
   }
 
-  public VideoServerMeeting insertVideoServerMeeting(
-      String meetingId,
-      String connectionId,
-      String audioHandleId,
-      String videoHandleId,
-      String audioRoomId,
-      String videoRoomId) {
-    return videoServerMeetingRepository.insert(
-        VideoServerMeeting.create()
-            .meetingId(meetingId)
-            .connectionId(connectionId)
-            .audioHandleId(audioHandleId)
-            .videoHandleId(videoHandleId)
-            .audioRoomId(audioRoomId)
-            .videoRoomId(videoRoomId));
+  public Meeting setMeetingActive(UUID meetingId, boolean active) {
+    Meeting meeting = meetingRepository.getById(meetingId.toString()).orElseThrow();
+    return meetingRepository.update(meeting.active(active));
   }
 
-  public VideoServerSession insertVideoServerSession(
-      VideoServerMeeting videoServerMeeting,
-      String userId,
-      String queueId,
-      String connectionId,
-      String audioHandleId,
-      String videoOutHandleId,
-      String videoInHandleId,
-      String screenHandleId) {
-    return videoServerSessionRepository.insert(
-        VideoServerSession.create(userId, queueId, videoServerMeeting)
-            .connectionId(connectionId)
-            .audioHandleId(audioHandleId)
-            .videoOutHandleId(videoOutHandleId)
-            .videoInHandleId(videoInHandleId)
-            .screenHandleId(screenHandleId));
+  public UUID generateAndSaveActiveMeeting(
+      UUID roomId, List<ParticipantBuilder> participantBuilders) {
+    return generateAndSaveMeeting(roomId, MeetingType.PERMANENT, participantBuilders, true);
   }
 
-  public VideoServerSession updateVideoServerSession(VideoServerSession videoServerSession) {
-    return videoServerSessionRepository.update(videoServerSession);
+  public void openVideoServerAvailability() {
+    videoServerMonitor.onHeartbeat(VideoServerServiceImpl.VIDEO_SERVER_NAME);
+  }
+
+  public void closeVideoServerAvailability() {
+    videoServerMonitor.onBrokerLost();
+    videoServerMonitor.onBrokerRecovered();
   }
 }

@@ -4,7 +4,6 @@
 
 package com.zextras.carbonio.chats.it.web.socket;
 
-import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.mock;
@@ -28,7 +27,6 @@ import com.zextras.carbonio.chats.it.tools.RabbitMqBroker;
 import jakarta.servlet.http.HttpSession;
 import jakarta.websocket.RemoteEndpoint;
 import jakarta.websocket.Session;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -119,45 +117,6 @@ class UserEventRoutingIT {
     verify(userAOnFirst, timeout(2000)).sendText(json);
     verify(userAOnSecond, timeout(2000)).sendText(json);
     verify(userBOnFirst, after(300).never()).sendText(anyString());
-  }
-
-  @Test
-  void aVideoServerHeartbeat_reachesTheHealthMonitorOfEveryInstance() {
-    dispatcher.sendVideoServerHeartbeat("vs-1");
-
-    await()
-        .atMost(Duration.ofSeconds(2))
-        .untilAsserted(
-            () -> {
-              verify(first.videoServerMonitor()).onHeartbeat("vs-1");
-              verify(second.videoServerMonitor()).onHeartbeat("vs-1");
-            });
-  }
-
-  @Test
-  void aVideoServerShutdown_reachesTheHealthMonitorOfEveryInstance() {
-    dispatcher.sendVideoServerShutdown("vs-1");
-
-    await()
-        .atMost(Duration.ofSeconds(2))
-        .untilAsserted(
-            () -> {
-              verify(first.videoServerMonitor()).onShutdown("vs-1");
-              verify(second.videoServerMonitor()).onShutdown("vs-1");
-            });
-  }
-
-  @Test
-  void aVideoServerStartup_reachesTheHealthMonitorOfEveryInstance() {
-    dispatcher.sendVideoServerStarted("vs-1");
-
-    await()
-        .atMost(Duration.ofSeconds(2))
-        .untilAsserted(
-            () -> {
-              verify(first.videoServerMonitor()).onStarted("vs-1");
-              verify(second.videoServerMonitor()).onStarted("vs-1");
-            });
   }
 
   @Test

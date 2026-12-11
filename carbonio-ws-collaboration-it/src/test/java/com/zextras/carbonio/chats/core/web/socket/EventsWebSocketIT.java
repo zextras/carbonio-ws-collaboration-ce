@@ -120,7 +120,7 @@ class EventsWebSocketIT {
   @BeforeEach
   void setUp() throws Exception {
     await().atMost(Duration.ofSeconds(5)).until(eventDispatcher::isAlive);
-    videoServerMonitor.onHeartbeat("janus");
+    videoServerMonitor.onHeartbeat("carbonio-videoserver");
     eventListener =
         new EventListener(
             connectionFactory.newConnection(),

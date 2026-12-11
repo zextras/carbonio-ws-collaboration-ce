@@ -23,6 +23,9 @@ import org.mockserver.model.ClearType;
 public class VideoServerExtension
     implements AfterEachCallback, BeforeAllCallback, ParameterResolver {
 
+  public static final String API_KEY = "fake-livekit-api-key";
+  public static final String API_SECRET = "fake-livekit-api-secret-fixture-0123456789";
+
   private static final String SERVER_HOST = "localhost";
   private static final Namespace EXTENSION_NAMESPACE = Namespace.create(VideoServerExtension.class);
   private static final String CLIENT_STORE_ENTRY = "video_server__client";
@@ -40,9 +43,8 @@ public class VideoServerExtension
               InMemoryConfigStore.set(ConfigName.VIDEO_SERVER_HOST, SERVER_HOST);
               InMemoryConfigStore.set(
                   ConfigName.VIDEO_SERVER_PORT, Integer.toString(client.getLocalPort()));
-              InMemoryConfigStore.set(ConfigName.VIDEO_SERVER_TOKEN, "secret");
-              InMemoryConfigStore.set(ConfigName.VIDEO_ROOM_BITRATE, "8000000");
-              InMemoryConfigStore.set(ConfigName.VIDEO_ROOM_BITRATE_CAP, "true");
+              InMemoryConfigStore.set(ConfigName.VIDEO_SERVER_API_KEY, API_KEY);
+              InMemoryConfigStore.set(ConfigName.VIDEO_SERVER_API_SECRET, API_SECRET);
               return client;
             },
             VideoServerMockServer.class);
@@ -73,6 +75,11 @@ public class VideoServerExtension
   public void afterEach(ExtensionContext context) {
     Optional.ofNullable(context.getRoot().getStore(EXTENSION_NAMESPACE).get(CLIENT_STORE_ENTRY))
         .map(mock -> (VideoServerMockServer) mock)
-        .ifPresent(mock -> mock.clear(request(), ClearType.LOG));
+        .ifPresent(
+            mock -> {
+              mock.clear(request(), ClearType.LOG);
+              mock.resetRoomService();
+              mock.setIsAliveResponse(true);
+            });
   }
 }
