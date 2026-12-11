@@ -10,9 +10,9 @@ import com.zextras.carbonio.chats.api.MeetingsApiService;
 import com.zextras.carbonio.chats.core.cache.CacheVideoServerSession;
 import com.zextras.carbonio.chats.core.data.type.CarbonioAttribute;
 import com.zextras.carbonio.chats.core.data.type.UserType;
-import com.zextras.carbonio.chats.core.exception.BadRequestException;
 import com.zextras.carbonio.chats.core.exception.ForbiddenException;
 import com.zextras.carbonio.chats.core.exception.UnauthorizedException;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerConnection;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.service.MeetingService;
 import com.zextras.carbonio.chats.core.service.ParticipantService;
@@ -23,11 +23,9 @@ import com.zextras.carbonio.chats.model.JoinMeetingResultDto;
 import com.zextras.carbonio.chats.model.JoinSettingsDto;
 import com.zextras.carbonio.chats.model.JoinStatusDto;
 import com.zextras.carbonio.chats.model.KickParticipantDto;
-import com.zextras.carbonio.chats.model.MediaQualityRequestDto;
+import com.zextras.carbonio.chats.model.MediaConnectionDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto;
 import com.zextras.carbonio.chats.model.NewMeetingDataDto;
-import com.zextras.carbonio.chats.model.SessionDescriptionProtocolDto;
-import com.zextras.carbonio.chats.model.SubscriptionUpdatesDto;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
 import jakarta.ws.rs.core.SecurityContext;
@@ -263,12 +261,6 @@ public class MeetingsApiServiceImpl implements MeetingsApiService {
       MediaStreamSettingsDto mediaStreamSettingsDto,
       SecurityContext securityContext) {
     UserPrincipal currentUser = getCurrentUser(securityContext);
-    if (mediaStreamSettingsDto.isEnabled() && mediaStreamSettingsDto.getSdp() == null) {
-      throw new BadRequestException(
-          String.format(
-              "User '%s' cannot enable the media stream without sending an rtc offer",
-              currentUser.getId()));
-    }
     videoServerMonitor.checkAvailability();
     participantService.updateMediaStream(meetingId, mediaStreamSettingsDto, currentUser);
     return Response.status(Status.NO_CONTENT).build();
@@ -295,116 +287,15 @@ public class MeetingsApiServiceImpl implements MeetingsApiService {
     return Response.status(Status.NO_CONTENT).build();
   }
 
-  /**
-   * Update subscriptions of the current session to the desired media streams
-   *
-   * @param meetingId              meeting identifier {@link UUID}
-   * @param subscriptionUpdatesDto contains all media streams which user wants to
-   *                               update subscriptions for
-   * @param securityContext        security context created by the authentication
-   *                               filter {@link SecurityContext}
-   * @return a response {@link Response) with status 204
-   */
   @Override
-  public Response updateSubscriptionsMediaStream(
-      UUID meetingId,
-      SubscriptionUpdatesDto subscriptionUpdatesDto,
-      SecurityContext securityContext) {
+  public Response getMediaConnection(UUID meetingId, SecurityContext securityContext) {
     UserPrincipal currentUser = getCurrentUser(securityContext);
-    if (subscriptionUpdatesDto.getSubscribe().isEmpty()
-        && subscriptionUpdatesDto.getUnsubscribe().isEmpty()) {
-      throw new BadRequestException("Subscription list and Unsubscription list must not be empty");
-    }
-    participantService.updateSubscriptionsMediaStream(
-        meetingId, subscriptionUpdatesDto, currentUser);
-    return Response.status(Status.NO_CONTENT).build();
-  }
-
-  @Override
-  public Response updateSubscribedMediaQuality(
-      UUID meetingId,
-      MediaQualityRequestDto mediaQualityRequestDto,
-      SecurityContext securityContext) {
-    UserPrincipal currentUser = getCurrentUser(securityContext);
-    participantService.updateSubscribedMediaQuality(meetingId, mediaQualityRequestDto, currentUser);
-    return Response.status(Status.NO_CONTENT).build();
-  }
-
-  /**
-   * Completes WebRTC negotiation with VideoServer for the PeerConnection setup
-   * related to media stream.
-   *
-   * @param meetingId                     meeting identifier {@link UUID}
-   * @param sessionDescriptionProtocolDto the answer rtc session description
-   * @param securityContext               security context created by the
-   *                                      authentication filter
-   *                                      {@link SecurityContext}
-   * @return a response {@link Response) with status 204
-   */
-  @Override
-  public Response answerRtcMediaStream(
-      UUID meetingId,
-      SessionDescriptionProtocolDto sessionDescriptionProtocolDto,
-      SecurityContext securityContext) {
-    UserPrincipal currentUser = getCurrentUser(securityContext);
-    participantService.answerRtcMediaStream(
-        meetingId, sessionDescriptionProtocolDto.getSdp(), currentUser);
-    return Response.status(Status.NO_CONTENT).build();
-  }
-
-  /**
-   * Starts WebRTC negotiation with VideoServer for the PeerConnection setup
-   * related to audio stream.
-   *
-   * @param meetingId                     meeting identifier {@link UUID}
-   * @param sessionDescriptionProtocolDto the offer rtc session description
-   * @param securityContext               security context created by the
-   *                                      authentication filter
-   *                                      {@link SecurityContext}
-   * @return a response {@link Response) with status 204
-   */
-  @Override
-  public Response offerRtcAudioStream(
-      UUID meetingId,
-      SessionDescriptionProtocolDto sessionDescriptionProtocolDto,
-      SecurityContext securityContext) {
-    UserPrincipal currentUser = getCurrentUser(securityContext);
-    participantService.offerRtcAudioStream(
-        meetingId, sessionDescriptionProtocolDto.getSdp(), currentUser);
-    return Response.status(Status.NO_CONTENT).build();
-  }
-
-  @Override
-  public Response iceRestartAudio(
-      UUID meetingId,
-      SessionDescriptionProtocolDto sessionDescriptionProtocolDto,
-      SecurityContext securityContext) {
-    UserPrincipal currentUser = getCurrentUser(securityContext);
-    participantService.iceRestartAudio(
-        meetingId, sessionDescriptionProtocolDto.getSdp(), currentUser);
-    return Response.status(Status.NO_CONTENT).build();
-  }
-
-  @Override
-  public Response iceRestartVideo(
-      UUID meetingId,
-      SessionDescriptionProtocolDto sessionDescriptionProtocolDto,
-      SecurityContext securityContext) {
-    UserPrincipal currentUser = getCurrentUser(securityContext);
-    participantService.iceRestartVideo(
-        meetingId, sessionDescriptionProtocolDto.getSdp(), currentUser);
-    return Response.status(Status.NO_CONTENT).build();
-  }
-
-  @Override
-  public Response iceRestartScreen(
-      UUID meetingId,
-      SessionDescriptionProtocolDto sessionDescriptionProtocolDto,
-      SecurityContext securityContext) {
-    UserPrincipal currentUser = getCurrentUser(securityContext);
-    participantService.iceRestartScreen(
-        meetingId, sessionDescriptionProtocolDto.getSdp(), currentUser);
-    return Response.status(Status.NO_CONTENT).build();
+    videoServerMonitor.checkAvailability();
+    VideoServerConnection connection =
+        participantService.getMediaConnection(meetingId, currentUser);
+    return Response.status(Status.OK)
+        .entity(MediaConnectionDto.create().path(connection.path()).token(connection.token()))
+        .build();
   }
 
   @Override

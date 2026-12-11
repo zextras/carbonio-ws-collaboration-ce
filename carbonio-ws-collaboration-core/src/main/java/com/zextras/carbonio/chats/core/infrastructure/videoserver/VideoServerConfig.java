@@ -4,10 +4,11 @@
 
 package com.zextras.carbonio.chats.core.infrastructure.videoserver;
 
+import java.util.Optional;
+
 public interface VideoServerConfig {
-  String getApiSecret();
 
-  int getBitrate();
+  Optional<String> getApiKey();
 
-  boolean getBitrateCap();
+  Optional<String> getApiSecret();
 }

@@ -17,7 +17,6 @@ import com.zextras.carbonio.async.model.MeetingParticipantHandRaisedList;
 import com.zextras.carbonio.async.model.MeetingParticipantJoined;
 import com.zextras.carbonio.async.model.MeetingParticipantLeft;
 import com.zextras.carbonio.async.model.MeetingParticipantLeftReason;
-import com.zextras.carbonio.async.model.MeetingParticipantUplinkStatusChanged;
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import com.zextras.carbonio.chats.core.data.entity.Participant;
 import com.zextras.carbonio.chats.core.data.entity.Room;
@@ -28,7 +27,9 @@ import com.zextras.carbonio.chats.core.exception.BadRequestException;
 import com.zextras.carbonio.chats.core.exception.ConflictException;
 import com.zextras.carbonio.chats.core.exception.ForbiddenException;
 import com.zextras.carbonio.chats.core.exception.NotFoundException;
+import com.zextras.carbonio.chats.core.exception.VideoServerException;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerConnection;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
@@ -37,10 +38,8 @@ import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
 import com.zextras.carbonio.chats.model.AudioStreamSettingsDto;
 import com.zextras.carbonio.chats.model.HandStatusDto;
 import com.zextras.carbonio.chats.model.JoinSettingsDto;
-import com.zextras.carbonio.chats.model.MediaQualityRequestDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
-import com.zextras.carbonio.chats.model.SubscriptionUpdatesDto;
 import jakarta.annotation.Nullable;
 import jakarta.validation.constraints.NotNull;
 import java.time.Clock;
@@ -188,12 +187,9 @@ public class ParticipantServiceImpl implements ParticipantService {
 
   private void addMeetingParticipant(
       Meeting meeting, JoinSettingsDto joinSettingsDto, UserPrincipal currentUser, Room room) {
-    videoServerService.addMeetingParticipant(
-        currentUser.getId(),
-        currentUser.getQueueId().toString(),
-        meeting.getId(),
-        joinSettingsDto.isVideoStreamEnabled(),
-        joinSettingsDto.isAudioStreamEnabled());
+    if (!Boolean.TRUE.equals(meeting.getActive())) {
+      throw new VideoServerException("No videoserver meeting found for the meeting " + meeting.getId());
+    }
     eventDispatcher.sendToUserExchange(
         room.getSubscriptions().stream().map(Subscription::getUserId).toList(),
         MeetingParticipantJoined.create()
@@ -372,43 +368,32 @@ public class ParticipantServiceImpl implements ParticipantService {
     switch (mediaStreamSettingsDto.getType()) {
       case VIDEO:
         if (participant.hasVideoStreamOn() != mediaStreamEnabled) {
-          videoServerService.updateMediaStream(
-              currentUser.getId(), meetingId.toString(), mediaStreamSettingsDto);
           participantRepository.update(participant.videoStreamOn(mediaStreamEnabled));
-          if (!mediaStreamEnabled) {
-            eventDispatcher.sendToUserExchange(
-                meeting.getParticipants().stream().map(Participant::getUserId).distinct().toList(),
-                MeetingMediaStreamChanged.create()
-                    .meetingId(meetingId)
-                    .userId(UUID.fromString(currentUser.getId()))
-                    .mediaType(MediaType.VIDEO)
-                    .active(false)
-                    .type(EventType.MEETING_MEDIA_STREAM_CHANGED)
-                    .sentDate(OffsetDateTime.now()));
-          }
+          sendMediaStreamChanged(meeting, currentUser, MediaType.VIDEO, mediaStreamEnabled);
         }
         break;
       case SCREEN:
         if (participant.hasScreenStreamOn() != mediaStreamEnabled) {
-          videoServerService.updateMediaStream(
-              currentUser.getId(), meetingId.toString(), mediaStreamSettingsDto);
           participantRepository.update(participant.screenStreamOn(mediaStreamEnabled));
-          if (!mediaStreamEnabled) {
-            eventDispatcher.sendToUserExchange(
-                meeting.getParticipants().stream().map(Participant::getUserId).distinct().toList(),
-                MeetingMediaStreamChanged.create()
-                    .meetingId(meetingId)
-                    .userId(UUID.fromString(currentUser.getId()))
-                    .mediaType(MediaType.SCREEN)
-                    .active(false)
-                    .type(EventType.MEETING_MEDIA_STREAM_CHANGED)
-                    .sentDate(OffsetDateTime.now()));
-          }
+          sendMediaStreamChanged(meeting, currentUser, MediaType.SCREEN, mediaStreamEnabled);
         }
         break;
       default:
         break;
     }
+  }
+
+  private void sendMediaStreamChanged(
+      Meeting meeting, UserPrincipal currentUser, MediaType mediaType, boolean active) {
+    eventDispatcher.sendToUserExchange(
+        meeting.getParticipants().stream().map(Participant::getUserId).distinct().toList(),
+        MeetingMediaStreamChanged.create()
+            .meetingId(UUID.fromString(meeting.getId()))
+            .userId(currentUser.getUUID())
+            .mediaType(mediaType)
+            .active(active)
+            .type(EventType.MEETING_MEDIA_STREAM_CHANGED)
+            .sentDate(OffsetDateTime.now()));
   }
 
   @Override
@@ -422,8 +407,11 @@ public class ParticipantServiceImpl implements ParticipantService {
 
     boolean enabled = audioStreamSettingsDto.isEnabled();
 
+    // the flag is what the client declared, so a moderator mute is enforced even when it is off
+    if (!participant.getUserId().equals(currentUser.getId())) {
+      videoServerService.muteAudioStream(participant.getUserId(), meetingId.toString());
+    }
     if (participant.hasAudioStreamOn() != enabled) {
-      videoServerService.updateAudioStream(participant.getUserId(), meetingId.toString(), enabled);
       participantRepository.update(participant.audioStreamOn(enabled));
       Optional.ofNullable(audioStreamSettingsDto.getUserToModerate())
           .ifPresentOrElse(
@@ -477,121 +465,13 @@ public class ParticipantServiceImpl implements ParticipantService {
   }
 
   @Override
-  public void answerRtcMediaStream(UUID meetingId, String sdp, UserPrincipal currentUser) {
+  public VideoServerConnection getMediaConnection(UUID meetingId, UserPrincipal currentUser) {
     Meeting meeting = validateMeeting(meetingId);
     validateMeetingParticipant(currentUser.getId(), meeting);
-    videoServerService.answerRtcMediaStream(currentUser.getId(), meetingId.toString(), sdp);
-  }
-
-  @Override
-  public void updateSubscriptionsMediaStream(
-      UUID meetingId, SubscriptionUpdatesDto subscriptionUpdatesDto, UserPrincipal currentUser) {
-    Meeting meeting = validateMeeting(meetingId);
-    validateMeetingParticipant(currentUser.getId(), meeting);
-    videoServerService.updateSubscriptionsMediaStream(
-        currentUser.getId(), meetingId.toString(), subscriptionUpdatesDto);
-  }
-
-  @Override
-  public void updateSubscribedMediaQuality(
-      UUID meetingId, MediaQualityRequestDto dto, UserPrincipal currentUser) {
-    Meeting meeting = validateMeeting(meetingId);
-    validateMeetingParticipant(currentUser.getId(), meeting);
-    ChatsLogger.debug(
-        String.format(
-            "MediaQuality: requester=%s meeting=%s feedOwner=%s type=%s mid=%s substream=%s"
-                + " temporal=%s",
-            currentUser.getId(),
-            meetingId,
-            dto.getUserId(),
-            dto.getType(),
-            dto.getMid(),
-            dto.getSubstream(),
-            dto.getTemporal()));
-    videoServerService.configureSubscribedStream(
-        currentUser.getId(),
-        meetingId.toString(),
-        dto.getMid(),
-        dto.getSubstream(),
-        dto.getTemporal());
-  }
-
-  @Override
-  public void relayUplinkStatus(
-      String meetingId,
-      @Nullable java.math.BigDecimal networkScore,
-      long changedAt,
-      String toUserId,
-      String senderUserId,
-      @Nullable Integer maxUplinkTier,
-      @Nullable Integer maxHardwareTier) {
-    Optional<Meeting> meetingOpt = meetingService.getMeetingEntity(UUID.fromString(meetingId));
-    if (meetingOpt.isEmpty()) return;
-    Meeting meeting = meetingOpt.get();
-
-    boolean isParticipant =
-        meeting.getParticipants().stream().anyMatch(p -> p.getUserId().equals(senderUserId));
-    if (!isParticipant) return;
-
-    DomainEvent event =
-        MeetingParticipantUplinkStatusChanged.create()
-            .meetingId(UUID.fromString(meetingId))
-            .userId(UUID.fromString(senderUserId))
-            .networkScore(networkScore)
-            .changedAt(changedAt)
-            .maxUplinkTier(maxUplinkTier)
-            .maxHardwareTier(maxHardwareTier)
-            .type(EventType.MEETING_PARTICIPANT_UPLINK_STATUS_CHANGED)
-            .sentDate(OffsetDateTime.now());
-
-    ChatsLogger.debug(
-        String.format(
-            "ConnStatus relay: meeting=%s user=%s networkScore=%s changedAt=%d -> %s",
-            meetingId,
-            senderUserId,
-            networkScore,
-            changedAt,
-            toUserId != null ? "resync to=" + toUserId : "broadcast"));
-
-    if (toUserId != null) {
-      boolean toIsParticipant =
-          meeting.getParticipants().stream().anyMatch(p -> p.getUserId().equals(toUserId));
-      if (toIsParticipant) {
-        eventDispatcher.sendToUserExchange(toUserId, event);
-      }
-    } else {
-      List<String> recipients =
-          meeting.getParticipants().stream().map(Participant::getUserId).distinct().toList();
-      eventDispatcher.sendToUserExchange(recipients, event);
+    if (!Boolean.TRUE.equals(meeting.getActive())) {
+      throw new BadRequestException(String.format("Meeting '%s' is not active", meetingId));
     }
-  }
-
-  @Override
-  public void offerRtcAudioStream(UUID meetingId, String sdp, UserPrincipal currentUser) {
-    Meeting meeting = validateMeeting(meetingId);
-    validateMeetingParticipant(currentUser.getId(), meeting);
-    videoServerService.offerRtcAudioStream(currentUser.getId(), meetingId.toString(), sdp);
-  }
-
-  @Override
-  public void iceRestartAudio(UUID meetingId, String sdp, UserPrincipal currentUser) {
-    Meeting meeting = validateMeeting(meetingId);
-    validateMeetingParticipant(currentUser.getId(), meeting);
-    videoServerService.iceRestartAudio(currentUser.getId(), meetingId.toString(), sdp);
-  }
-
-  @Override
-  public void iceRestartVideo(UUID meetingId, String sdp, UserPrincipal currentUser) {
-    Meeting meeting = validateMeeting(meetingId);
-    validateMeetingParticipant(currentUser.getId(), meeting);
-    videoServerService.iceRestartVideo(currentUser.getId(), meetingId.toString(), sdp);
-  }
-
-  @Override
-  public void iceRestartScreen(UUID meetingId, String sdp, UserPrincipal currentUser) {
-    Meeting meeting = validateMeeting(meetingId);
-    validateMeetingParticipant(currentUser.getId(), meeting);
-    videoServerService.iceRestartScreen(currentUser.getId(), meetingId.toString(), sdp);
+    return videoServerService.getConnection(currentUser.getId(), meeting.getId());
   }
 
   private Participant validateMeetingParticipant(String userId, Meeting meeting) {

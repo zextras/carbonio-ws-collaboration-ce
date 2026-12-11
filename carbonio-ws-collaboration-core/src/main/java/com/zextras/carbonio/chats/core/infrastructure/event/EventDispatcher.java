@@ -15,13 +15,5 @@ public interface EventDispatcher extends HealthIndicator {
 
   void sendToUserQueue(String userId, String queueId, DomainEvent event);
 
-  void sendVideoServerHeartbeat(String emitter);
-
-  default void sendVideoServerStarted(String emitter) {
-    sendVideoServerHeartbeat(emitter);
-  }
-
-  void sendVideoServerShutdown(String emitter);
-
   void stop();
 }

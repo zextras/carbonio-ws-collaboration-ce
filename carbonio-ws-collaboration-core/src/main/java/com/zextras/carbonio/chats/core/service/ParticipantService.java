@@ -8,14 +8,12 @@ import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import com.zextras.carbonio.chats.core.data.entity.Participant;
 import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.type.JoinStatus;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerConnection;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
 import com.zextras.carbonio.chats.model.AudioStreamSettingsDto;
 import com.zextras.carbonio.chats.model.HandStatusDto;
 import com.zextras.carbonio.chats.model.JoinSettingsDto;
-import com.zextras.carbonio.chats.model.MediaQualityRequestDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto;
-import com.zextras.carbonio.chats.model.SubscriptionUpdatesDto;
-import jakarta.annotation.Nullable;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
@@ -41,30 +39,7 @@ public interface ParticipantService {
   void updateAudioStream(
       UUID meetingId, AudioStreamSettingsDto audioStreamSettingsDto, UserPrincipal currentUser);
 
-  void answerRtcMediaStream(UUID meetingId, String sdp, UserPrincipal currentUser);
-
-  void updateSubscriptionsMediaStream(
-      UUID meetingId, SubscriptionUpdatesDto subscriptionUpdatesDto, UserPrincipal currentUser);
-
-  void updateSubscribedMediaQuality(
-      UUID meetingId, MediaQualityRequestDto dto, UserPrincipal currentUser);
-
-  void relayUplinkStatus(
-      String meetingId,
-      @Nullable java.math.BigDecimal networkScore,
-      long changedAt,
-      String toUserId,
-      String senderUserId,
-      @Nullable Integer maxUplinkTier,
-      @Nullable Integer maxHardwareTier);
-
-  void offerRtcAudioStream(UUID meetingId, String sdp, UserPrincipal currentUser);
-
-  void iceRestartAudio(UUID meetingId, String sdp, UserPrincipal currentUser);
-
-  void iceRestartVideo(UUID meetingId, String sdp, UserPrincipal currentUser);
-
-  void iceRestartScreen(UUID meetingId, String sdp, UserPrincipal currentUser);
+  VideoServerConnection getMediaConnection(UUID meetingId, UserPrincipal currentUser);
 
   void updateHandStatus(UUID meetingId, HandStatusDto handStatusDto, UserPrincipal currentUser);
 

@@ -6,9 +6,10 @@ openapi: 3.0.3
 info:
   title: Zextras Carbonio Workstream Collaboration API
   description: Zextras Carbonio Workstream Collaboration HTTP APIs definition.
-  version: 1.6.16
+  version: 1.7.0
   x-supported-versions:
     [
+      "1.7.0",
       "1.6.16",
       "1.6.15",
       "1.6.14",
@@ -925,6 +926,10 @@ paths:
       tags:
         - Meetings
       summary: Update media stream status for the current session
+      description: |
+        Declares that the current user started or stopped publishing the video or screen stream.
+        The flag drives the participant icons only: media goes to the videoserver directly.
+        Every meeting participant receives MeetingMediaStreamChanged.
       operationId: updateMediaStream
       parameters:
         - $ref: "#/components/parameters/pathMeetingId"
@@ -939,74 +944,31 @@ paths:
           $ref: "#/components/responses/403ForbiddenResponse"
         404:
           $ref: "#/components/responses/404NotFoundResponse"
-  /meetings/{meetingId}/media/answer:
-    put:
+  /meetings/{meetingId}/media/connection:
+    get:
       tags:
         - Meetings
-      summary: Complete WebRTC negotiation for media streams for the current session
-      operationId: answerRtcMediaStream
+      summary: Gets the videoserver connection of the current user for the meeting
+      description: |
+        Returns the path of the videoserver signalling endpoint, relative to the current host, and
+        an access token for the meeting's media room. The room is created on the videoserver if it
+        does not exist yet. Only an accepted participant of an active meeting gets a connection:
+        400 when the meeting is not active, 404 when the meeting does not exist or the user is not
+        one of its participants, 424 when the videoserver is not available.
+      operationId: getMediaConnection
       parameters:
         - $ref: "#/components/parameters/pathMeetingId"
-      requestBody:
-        $ref: "#/components/requestBodies/RtcMediaStreamRequest"
       responses:
-        204:
-          $ref: "#/components/responses/204AnswerMediaStreamResponse"
-        401:
-          $ref: "#/components/responses/401UnauthorizedResponse"
-        403:
-          $ref: "#/components/responses/403ForbiddenResponse"
-        404:
-          $ref: "#/components/responses/404NotFoundResponse"
-  /meetings/{meetingId}/media/subscribe:
-    put:
-      tags:
-        - Meetings
-      summary: Update subscriptions of the current session to the desired media streams
-      operationId: updateSubscriptionsMediaStream
-      parameters:
-        - $ref: "#/components/parameters/pathMeetingId"
-      requestBody:
-        $ref: "#/components/requestBodies/UpdateMediaStreamSubscriptionsRequest"
-      responses:
-        204:
-          $ref: "#/components/responses/204SubscribeMediaStreamResponse"
-        401:
-          $ref: "#/components/responses/401UnauthorizedResponse"
-        403:
-          $ref: "#/components/responses/403ForbiddenResponse"
-        404:
-          $ref: "#/components/responses/404NotFoundResponse"
-  /meetings/{meetingId}/media/quality:
-    put:
-      tags:
-        - meetings
-      operationId: updateSubscribedMediaQuality
-      summary: Set the received video quality (simulcast substream/temporal) for one subscribed feed
-      parameters:
-        - name: meetingId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/MediaQualityRequest"
-      responses:
-        204:
-          description: quality updated
+        200:
+          $ref: "#/components/responses/200GetMediaConnectionResponse"
         400:
           $ref: "#/components/responses/400BadRequestResponse"
         401:
           $ref: "#/components/responses/401UnauthorizedResponse"
-        403:
-          $ref: "#/components/responses/403ForbiddenResponse"
         404:
           $ref: "#/components/responses/404NotFoundResponse"
+        424:
+          $ref: "#/components/responses/424VideoServerFailedDependencyResponse"
   /meetings/{meetingId}/audio:
     put:
       tags:
@@ -1026,82 +988,6 @@ paths:
           $ref: "#/components/responses/403ForbiddenResponse"
         404:
           $ref: "#/components/responses/404NotFoundResponse"
-  /meetings/{meetingId}/audio/offer:
-    put:
-      tags:
-        - Meetings
-      summary: Start WebRTC negotiation for audio stream for the current session
-      operationId: offerRtcAudioStream
-      parameters:
-        - $ref: "#/components/parameters/pathMeetingId"
-      requestBody:
-        $ref: "#/components/requestBodies/RtcMediaStreamRequest"
-      responses:
-        204:
-          $ref: "#/components/responses/204OfferAudioStreamResponse"
-        401:
-          $ref: "#/components/responses/401UnauthorizedResponse"
-        403:
-          $ref: "#/components/responses/403ForbiddenResponse"
-        404:
-          $ref: "#/components/responses/404NotFoundResponse"
-  /meetings/{meetingId}/audio/iceRestart:
-    put:
-      tags:
-        - Meetings
-      summary: Start WebRTC negotiation for audio stream for the current session on ICE restart
-      operationId: iceRestartAudio
-      parameters:
-        - $ref: "#/components/parameters/pathMeetingId"
-      requestBody:
-        $ref: "#/components/requestBodies/RtcMediaStreamRequest"
-      responses:
-        204:
-          $ref: "#/components/responses/204IceRestartAudioStreamResponse"
-        401:
-          $ref: "#/components/responses/401UnauthorizedResponse"
-        403:
-          $ref: "#/components/responses/403ForbiddenResponse"
-        404:
-          $ref: "#/components/responses/404NotFoundResponse"
-  /meetings/{meetingId}/video/iceRestart:
-    put:
-      tags:
-        - Meetings
-      summary: Start WebRTC negotiation for video stream for the current session on ICE restart
-      operationId: iceRestartVideo
-      parameters:
-        - $ref: '#/components/parameters/pathMeetingId'
-      requestBody:
-        $ref: '#/components/requestBodies/RtcMediaStreamRequestOptional'
-      responses:
-        204:
-          $ref: '#/components/responses/204IceRestartVideoStreamResponse'
-        401:
-          $ref: '#/components/responses/401UnauthorizedResponse'
-        403:
-          $ref: '#/components/responses/403ForbiddenResponse'
-        404:
-          $ref: '#/components/responses/404NotFoundResponse'
-  /meetings/{meetingId}/screen/iceRestart:
-    put:
-      tags:
-        - Meetings
-      summary: Start WebRTC negotiation for screen stream for the current session on ICE restart
-      operationId: iceRestartScreen
-      parameters:
-        - $ref: '#/components/parameters/pathMeetingId'
-      requestBody:
-        $ref: '#/components/requestBodies/RtcMediaStreamRequest'
-      responses:
-        204:
-          $ref: '#/components/responses/204IceRestartScreenStreamResponse'
-        401:
-          $ref: '#/components/responses/401UnauthorizedResponse'
-        403:
-          $ref: '#/components/responses/403ForbiddenResponse'
-        404:
-          $ref: '#/components/responses/404NotFoundResponse'
   /meetings/{meetingId}/hand:
     put:
       tags:
@@ -1478,27 +1364,6 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/AudioStreamSettings'
-    RtcMediaStreamRequest:
-      description: user request to send a rtc session description related to media stream for WebRTC negotiation
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/SessionDescriptionProtocol'
-    RtcMediaStreamRequestOptional:
-      description: user request to send a rtc session description related to media stream for WebRTC negotiation
-      required: false
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/SessionDescriptionProtocol'
-    UpdateMediaStreamSubscriptionsRequest:
-      description: user request to update subscriptions to the desired media stream
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/SubscriptionUpdates'
     UpdateHandStatusRequest:
       description: user request to update hand status during a meeting
       required: true
@@ -1717,6 +1582,12 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Meeting'
+    200GetMediaConnectionResponse:
+      description: The videoserver connection of the current user for the meeting
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MediaConnection'
     204UpdateQueuedUserResponse:
       description: The queued user was updated successfully
     204DeleteMeetingResponse:
@@ -1729,20 +1600,8 @@ components:
       description: The user declined the meeting invitation successfully
     204AudioStreamResponse:
       description: The status of audio stream changed successfully
-    204OfferAudioStreamResponse:
-      description: The offer related to the audio stream has been processed and sent successfully
-    204IceRestartAudioStreamResponse:
-      description: The offer related to the audio stream has been processed and sent successfully on ICE restart
-    204IceRestartVideoStreamResponse:
-      description: The offer related to the video stream has been processed and sent successfully on ICE restart
-    204IceRestartScreenStreamResponse:
-      description: The offer related to the screen stream has been processed and sent successfully on ICE restart
     204MediaStreamResponse:
       description: The status of media stream changed successfully
-    204AnswerMediaStreamResponse:
-      description: The answer related to the media stream has been processed and sent successfully
-    204SubscribeMediaStreamResponse:
-      description: The user subscribed to media streams successfully
     204HandStatusResponse:
       description: The hand action has been performed successfully
     202VideoPreviewGeneratingResponse:
@@ -1779,6 +1638,8 @@ components:
         Failed Dependency: the previewer's database dependency is unavailable, so video previews
         are temporarily disabled while other preview types keep working. The client should treat
         this like any other previewer-down state and may retry later.
+    424VideoServerFailedDependencyResponse:
+      description: Failed Dependency, the videoserver is not available
     502BadGatewayResponse:
       description: The service was unavailable
   schemas:
@@ -2414,10 +2275,19 @@ components:
         enabled:
           type: boolean
           description: indicates the status to change the media stream to
-        sdp:
-          type: string
-          description: indicates the descriptor of the session
       required: [type, enabled]
+    MediaConnection:
+      type: object
+      description: how the current user connects to the videoserver for a meeting
+      properties:
+        path:
+          type: string
+          description: path of the videoserver signalling endpoint, relative to the current host
+          example: /services/videoserver
+        token:
+          type: string
+          description: access token for the meeting's media room, valid for 5 minutes to connect
+      required: [path, token]
     AudioStreamSettings:
       type: object
       description: settings to apply on user's audio stream
@@ -2429,70 +2299,6 @@ components:
           type: string
           description: optional user to mute if i'm a moderator, only works if enabled is false
       required: [enabled]
-    SessionDescriptionProtocol:
-      type: object
-      description: contains sdp descriptor needed for a media stream to perform WebRTC negotiation
-      properties:
-        sdp:
-          type: string
-          description: indicates the descriptor of the session
-    SubscriptionUpdates:
-      type: object
-      description: subscriptions updates related to media streams
-      properties:
-        subscribe:
-          type: array
-          description: indicates the media streams which user wants to subscribe to
-          items:
-            $ref: "#/components/schemas/MediaStream"
-        unsubscribe:
-          type: array
-          description: indicates the media streams which user wants to unsubscribe to
-          items:
-            $ref: "#/components/schemas/MediaStream"
-      required: [subscribe, unsubscribe]
-    MediaStream:
-      type: object
-      description: representation of meeting media stream
-      properties:
-        userId:
-          type: string
-          description: user identifier which owns the related media stream
-        type:
-          type: string
-          description: indicates the media stream type
-          enum:
-            - video
-            - screen
-      required: [ userId, type ]
-    MediaQualityRequest:
-      type: object
-      required:
-        - userId
-        - type
-        - mid
-        - substream
-      properties:
-        userId:
-          type: string
-          description: UUID of the participant whose published feed is being subscribed to
-        type:
-          type: string
-          enum: [video]
-          description: media type; only video feeds support simulcast layer selection
-        mid:
-          type: string
-          description: Janus media ID (mid) of the subscribed feed to reconfigure
-        substream:
-          type: integer
-          minimum: 0
-          maximum: 2
-          description: spatial/resolution layer index (0 = lowest, 2 = highest)
-        temporal:
-          type: integer
-          minimum: 0
-          maximum: 2
-          description: framerate layer index (0 = lowest, 2 = highest); omit to keep current
     SimulcastTier:
       type: object
       required:

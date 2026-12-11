@@ -4,26 +4,30 @@
 
 package com.zextras.carbonio.chats.core.infrastructure.videoserver;
 
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.request.VideoServerMessageRequest;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.VideoServerResponse;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.audiobridge.AudioBridgeResponse;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.videoroom.VideoRoomResponse;
+import jakarta.annotation.Nullable;
+import java.time.Instant;
+import java.util.Optional;
 
+// failures throw VideoServerUnreachableException (node not reached) or VideoServerException
 public interface VideoServerClient {
 
-  VideoServerResponse sendGetInfoRequest();
+  void createRoom(String room);
 
-  VideoServerResponse sendVideoServerRequest(VideoServerMessageRequest request);
+  /** Returns false when the room does not exist. */
+  boolean deleteRoom(String room);
 
-  VideoServerResponse sendConnectionVideoServerRequest(
-      String connectionId, VideoServerMessageRequest request);
+  /** Returns false when the room does not exist. */
+  boolean updateRoomMetadata(String room, String metadata);
 
-  VideoServerResponse sendHandleVideoServerRequest(
-      String connectionId, String handleId, VideoServerMessageRequest request);
+  /**
+   * Tokens of the identity issued before {@code revokeTokensIssuedBefore} are revoked when the
+   * videoserver has token revocation enabled; null leaves the cutoff to the videoserver.
+   */
+  void removeParticipant(String room, String identity, @Nullable Instant revokeTokensIssuedBefore);
 
-  AudioBridgeResponse sendAudioBridgeRequest(
-      String connectionId, String handleId, VideoServerMessageRequest request);
+  Optional<VideoServerParticipant> getParticipant(String room, String identity);
 
-  VideoRoomResponse sendVideoRoomRequest(
-      String connectionId, String handleId, VideoServerMessageRequest request);
+  void mutePublishedTrack(String room, String identity, String trackSid);
+
+  boolean isHealthy();
 }

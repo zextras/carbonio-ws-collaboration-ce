@@ -33,8 +33,6 @@ public class VideoServerMonitor {
 
   private static final Duration HEARTBEAT_TIMEOUT = Duration.ofSeconds(60);
   private static final Duration CHECK_INTERVAL = Duration.ofSeconds(5);
-  // relays can swap events, so a heartbeat sent just before a shutdown may arrive after it
-  private static final Duration LATE_HEARTBEAT_WINDOW = Duration.ofSeconds(10);
 
   private final EventWebSocketSessions sessions;
   private final ObjectMapper objectMapper;
@@ -45,13 +43,12 @@ public class VideoServerMonitor {
 
   private enum State {
     UP,
-    SILENT,
-    SHUT_DOWN
+    SILENT
   }
 
   private record VideoServer(State state, Instant seenAt) {
     VideoServer silenced() {
-      return state == State.UP ? new VideoServer(State.SILENT, seenAt) : this;
+      return new VideoServer(State.SILENT, seenAt);
     }
   }
 
@@ -81,38 +78,17 @@ public class VideoServerMonitor {
         TimeUnit.MILLISECONDS);
   }
 
+  // a heartbeat is a health probe the video server answered
   public synchronized void onHeartbeat(String emitter) {
+    // meeting events travel through the broker, so media stays refused while it is lost
+    if (!brokerConnected) return;
     VideoServer last = videoServers.get(emitter);
-    if (last != null && isJustShutDown(last)) return;
-    markUp(emitter);
-  }
-
-  public synchronized void onStarted(String emitter) {
-    markUp(emitter);
-  }
-
-  public synchronized void onShutdown(String emitter) {
-    track(emitter, State.SHUT_DOWN);
-  }
-
-  private void markUp(String emitter) {
-    // deliveries still queued when the connection dropped run after onBrokerLost
-    if (brokerConnected) track(emitter, State.UP);
-  }
-
-  private void track(String emitter, State state) {
-    VideoServer last = videoServers.get(emitter);
-    if (last == null ? state == State.SHUT_DOWN : last.state() != state) log(emitter, state);
-    videoServers.put(emitter, new VideoServer(state, clock.instant()));
+    if (last != null && last.state() != State.UP) log(emitter, State.UP);
+    videoServers.put(emitter, new VideoServer(State.UP, clock.instant()));
     update();
   }
 
-  private boolean isJustShutDown(VideoServer server) {
-    return server.state() == State.SHUT_DOWN
-        && clock.instant().isBefore(server.seenAt().plus(LATE_HEARTBEAT_WINDOW));
-  }
-
-  // heartbeats arrive through the broker, so the first one after it is back marks the server up
+  // the first heartbeat after the broker is back marks the server up
   public synchronized void onBrokerLost() {
     brokerConnected = false;
     videoServers.replaceAll((emitter, server) -> server.silenced());
@@ -125,25 +101,14 @@ public class VideoServerMonitor {
 
   public synchronized void checkAvailability() {
     if (!available) {
-      throw new VideoServerException("Video server events are not reaching this instance");
+      throw new VideoServerException("No video server is reachable from this instance");
     }
   }
 
-  // a server that never named itself in a heartbeat is covered by the others
+  // a server that was never probed is covered by the others
   public synchronized boolean isAvailable(String serverId) {
     VideoServer server = videoServers.get(serverId);
     return available && (server == null || server.state() == State.UP);
-  }
-
-  // shut down: Janus reported it, so its rooms and sessions are gone
-  public synchronized boolean isShutDown() {
-    return !videoServers.isEmpty()
-        && videoServers.values().stream().allMatch(server -> server.state() == State.SHUT_DOWN);
-  }
-
-  public synchronized boolean isShutDown(String emitter) {
-    VideoServer server = videoServers.get(emitter);
-    return server != null && server.state() == State.SHUT_DOWN;
   }
 
   public synchronized void notifyIfUnavailable(Session session) {
@@ -173,10 +138,12 @@ public class VideoServerMonitor {
     String videoServer = "Video server '" + emitter + "' ";
     switch (state) {
       case UP -> ChatsLogger.info(videoServer + "is up");
-      case SHUT_DOWN -> ChatsLogger.info(videoServer + "is shut down");
       case SILENT ->
           ChatsLogger.warn(
-              videoServer + "sent no heartbeat for " + HEARTBEAT_TIMEOUT.toSeconds() + " seconds");
+              videoServer
+                  + "answered no health probe for "
+                  + HEARTBEAT_TIMEOUT.toSeconds()
+                  + " seconds");
     }
   }
 

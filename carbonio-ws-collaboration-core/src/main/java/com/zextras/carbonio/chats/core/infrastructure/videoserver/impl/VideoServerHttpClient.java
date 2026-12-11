@@ -5,172 +5,132 @@
 package com.zextras.carbonio.chats.core.infrastructure.videoserver.impl;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.google.inject.Inject;
-import com.google.inject.Singleton;
 import com.zextras.carbonio.chats.core.exception.VideoServerException;
+import com.zextras.carbonio.chats.core.exception.VideoServerUnreachableException;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerClient;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.request.VideoServerMessageRequest;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.VideoServerResponse;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.audiobridge.AudioBridgeResponse;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.videoroom.VideoRoomResponse;
-import com.zextras.carbonio.chats.core.web.utility.HttpClient;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerParticipant;
+import com.zextras.carbonio.chats.core.logging.ChatsLogger;
+import jakarta.annotation.Nullable;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
-import org.apache.commons.io.IOUtils;
-import org.apache.http.HttpStatus;
-import org.apache.http.client.methods.CloseableHttpResponse;
+import java.util.Optional;
+import java.util.function.Function;
 
-@Singleton
 public class VideoServerHttpClient implements VideoServerClient {
 
-  private static final String JANUS_ENDPOINT = "/janus";
-  private static final String JANUS_INFO_ENDPOINT = "/info";
+  public static final Duration TIMEOUT = Duration.ofMillis(5000);
+
+  private static final String ROOM_SERVICE_PATH = "/twirp/livekit.RoomService/";
+  private static final String HEALTH_PATH = "/";
+  private static final String NOT_FOUND = "not_found";
+  private static final String INVALID_ARGUMENT = "invalid_argument";
+  private static final String UNAVAILABLE = "unavailable";
 
   private final HttpClient httpClient;
-  private final String videoServerURL;
+  private final String videoServerUrl;
   private final ObjectMapper objectMapper;
+  private final LiveKitAccessTokens accessTokens;
 
-  @Inject
   public VideoServerHttpClient(
-      HttpClient httpClient, String videoServerURL, ObjectMapper objectMapper) {
+      HttpClient httpClient,
+      String videoServerUrl,
+      ObjectMapper objectMapper,
+      LiveKitAccessTokens accessTokens) {
     this.httpClient = httpClient;
-    this.videoServerURL = videoServerURL;
+    this.videoServerUrl = videoServerUrl;
     this.objectMapper = objectMapper;
+    this.accessTokens = accessTokens;
   }
 
   @Override
-  public VideoServerResponse sendGetInfoRequest() {
-    try (CloseableHttpResponse response =
-        httpClient.sendGet(
-            buildVideoServerUrl() + JANUS_INFO_ENDPOINT,
-            Map.of("Content-Type", "application/json"))) {
-      int statusCode = response.getStatusLine().getStatusCode();
-      if (statusCode != HttpStatus.SC_OK) {
-        throw new VideoServerException("Video server returns error response: " + statusCode);
+  public void createRoom(String room) {
+    call("CreateRoom", Map.of("name", room), accessTokens::roomCreateToken)
+        .orElseThrow(() -> new VideoServerException("Videoserver room " + room + " not created"));
+  }
+
+  @Override
+  public boolean deleteRoom(String room) {
+    return call("DeleteRoom", Map.of("room", room), accessTokens::roomCreateToken).isPresent();
+  }
+
+  @Override
+  public boolean updateRoomMetadata(String room, String metadata) {
+    return call(
+            "UpdateRoomMetadata",
+            Map.of("room", room, "metadata", metadata),
+            apiKey -> accessTokens.roomAdminToken(apiKey, room))
+        .isPresent();
+  }
+
+  @Override
+  public void removeParticipant(
+      String room, String identity, @Nullable Instant revokeTokensIssuedBefore) {
+    Map<String, Object> request = new LinkedHashMap<>();
+    request.put("room", room);
+    request.put("identity", identity);
+    if (revokeTokensIssuedBefore != null) {
+      request.put("revoke_token_ts", revokeTokensIssuedBefore.getEpochSecond());
+    }
+    try {
+      call("RemoveParticipant", request, apiKey -> accessTokens.roomAdminToken(apiKey, room));
+    } catch (TwirpException e) {
+      if (revokeTokensIssuedBefore == null || !INVALID_ARGUMENT.equals(e.code())) {
+        throw e;
       }
-      return objectMapper.readValue(
-          IOUtils.toString(response.getEntity().getContent(), StandardCharsets.UTF_8),
-          VideoServerResponse.class);
-    } catch (JsonProcessingException e) {
-      throw new VideoServerException("Unable to convert request body to JSON");
-    } catch (IOException e) {
-      throw new VideoServerException("Something went wrong executing request");
+      ChatsLogger.warn(
+          String.format(
+              "Videoserver refused the token revocation time for %s in room %s (clock skew?),"
+                  + " removing with the videoserver's own cutoff",
+              identity, room));
+      call(
+          "RemoveParticipant",
+          Map.of("room", room, "identity", identity),
+          apiKey -> accessTokens.roomAdminToken(apiKey, room));
     }
   }
 
   @Override
-  public VideoServerResponse sendVideoServerRequest(VideoServerMessageRequest request) {
-    try (CloseableHttpResponse response =
-        httpClient.sendPost(
-            resolveUrl(buildVideoServerUrl()),
-            Map.of("Content-Type", "application/json"),
-            objectMapper.writeValueAsString(request))) {
-
-      int statusCode = response.getStatusLine().getStatusCode();
-      if (statusCode != HttpStatus.SC_OK) {
-        throw new VideoServerException("Video server returns error response: " + statusCode);
-      }
-      return objectMapper.readValue(
-          IOUtils.toString(response.getEntity().getContent(), StandardCharsets.UTF_8),
-          VideoServerResponse.class);
-    } catch (JsonProcessingException e) {
-      throw new VideoServerException("Unable to convert request body to JSON", e);
-    } catch (IOException e) {
-      throw new VideoServerException("Something went wrong executing request", e);
-    }
+  public Optional<VideoServerParticipant> getParticipant(String room, String identity) {
+    return call(
+            "GetParticipant",
+            Map.of("room", room, "identity", identity),
+            apiKey -> accessTokens.roomAdminToken(apiKey, room))
+        .map(this::toParticipant);
   }
 
   @Override
-  public VideoServerResponse sendConnectionVideoServerRequest(
-      String connectionId, VideoServerMessageRequest request) {
-    try (CloseableHttpResponse response =
-        httpClient.sendPost(
-            resolveUrl(buildVideoServerUrl(connectionId)),
-            Map.of("Content-Type", "application/json"),
-            objectMapper.writeValueAsString(request))) {
-
-      int statusCode = response.getStatusLine().getStatusCode();
-      if (statusCode != HttpStatus.SC_OK) {
-        throw new VideoServerException("Video server returns error response: " + statusCode);
-      }
-      return objectMapper.readValue(
-          IOUtils.toString(response.getEntity().getContent(), StandardCharsets.UTF_8),
-          VideoServerResponse.class);
-    } catch (JsonProcessingException e) {
-      throw new VideoServerException("Unable to convert request body to JSON", e);
-    } catch (IOException e) {
-      throw new VideoServerException("Something went wrong executing request", e);
-    }
+  public void mutePublishedTrack(String room, String identity, String trackSid) {
+    call(
+            "MutePublishedTrack",
+            Map.of("room", room, "identity", identity, "track_sid", trackSid, "muted", true),
+            apiKey -> accessTokens.roomAdminToken(apiKey, room))
+        .orElseThrow(
+            () ->
+                new VideoServerException(
+                    String.format(
+                        "Track %s of %s not found in videoserver room %s",
+                        trackSid, identity, room)));
   }
 
   @Override
-  public VideoServerResponse sendHandleVideoServerRequest(
-      String connectionId, String handleId, VideoServerMessageRequest request) {
-    try (CloseableHttpResponse response =
-        httpClient.sendPost(
-            resolveUrl(buildVideoServerUrl(connectionId, handleId)),
-            Map.of("Content-Type", "application/json"),
-            objectMapper.writeValueAsString(request))) {
-
-      int statusCode = response.getStatusLine().getStatusCode();
-      if (statusCode != HttpStatus.SC_OK) {
-        throw new VideoServerException("Video server returns error response: " + statusCode);
-      }
-      return objectMapper.readValue(
-          IOUtils.toString(response.getEntity().getContent(), StandardCharsets.UTF_8),
-          VideoServerResponse.class);
-    } catch (JsonProcessingException e) {
-      throw new VideoServerException("Unable to convert request body to JSON", e);
-    } catch (IOException e) {
-      throw new VideoServerException("Something went wrong executing request", e);
-    }
-  }
-
-  @Override
-  public AudioBridgeResponse sendAudioBridgeRequest(
-      String connectionId, String handleId, VideoServerMessageRequest request) {
-    try (CloseableHttpResponse response =
-        httpClient.sendPost(
-            resolveUrl(buildVideoServerUrl(connectionId, handleId)),
-            Map.of("Content-Type", "application/json"),
-            objectMapper.writeValueAsString(request))) {
-
-      int statusCode = response.getStatusLine().getStatusCode();
-      if (statusCode != HttpStatus.SC_OK) {
-        throw new VideoServerException("Video server returns error response: " + statusCode);
-      }
-      return objectMapper.readValue(
-          IOUtils.toString(response.getEntity().getContent(), StandardCharsets.UTF_8),
-          AudioBridgeResponse.class);
-    } catch (JsonProcessingException e) {
-      throw new VideoServerException("Unable to convert request body to JSON", e);
-    } catch (IOException e) {
-      throw new VideoServerException("Something went wrong executing request", e);
-    }
-  }
-
-  @Override
-  public VideoRoomResponse sendVideoRoomRequest(
-      String connectionId, String handleId, VideoServerMessageRequest request) {
-    try (CloseableHttpResponse response =
-        httpClient.sendPost(
-            resolveUrl(buildVideoServerUrl(connectionId, handleId)),
-            Map.of("Content-Type", "application/json"),
-            objectMapper.writeValueAsString(request))) {
-
-      int statusCode = response.getStatusLine().getStatusCode();
-      if (statusCode != HttpStatus.SC_OK) {
-        throw new VideoServerException("Video server returns error response: " + statusCode);
-      }
-      return objectMapper.readValue(
-          IOUtils.toString(response.getEntity().getContent(), StandardCharsets.UTF_8),
-          VideoRoomResponse.class);
-    } catch (JsonProcessingException e) {
-      throw new VideoServerException("Unable to convert request body to JSON", e);
-    } catch (IOException e) {
-      throw new VideoServerException("Something went wrong executing request", e);
+  public boolean isHealthy() {
+    try {
+      return send(HttpRequest.newBuilder(uri(HEALTH_PATH)).timeout(TIMEOUT).GET().build())
+              .statusCode()
+          == 200;
+    } catch (VideoServerException e) {
+      return false;
     }
   }
 
@@ -178,15 +138,117 @@ public class VideoServerHttpClient implements VideoServerClient {
     return url;
   }
 
-  private String buildVideoServerUrl() {
-    return videoServerURL + JANUS_ENDPOINT;
+  private Optional<JsonNode> call(
+      String method, Map<String, Object> request, Function<LiveKitApiKey, String> tokenFor) {
+    String body;
+    try {
+      body = objectMapper.writeValueAsString(request);
+    } catch (JsonProcessingException e) {
+      throw new VideoServerException("Unable to write the videoserver " + method + " request", e);
+    }
+    LiveKitApiKey apiKey = accessTokens.apiKey();
+    HttpResponse<String> response = post(method, body, tokenFor.apply(apiKey));
+    if (response.statusCode() == 401) {
+      LiveKitApiKey current = accessTokens.apiKey();
+      if (!current.equals(apiKey)) {
+        response = post(method, body, tokenFor.apply(current));
+      }
+    }
+    if (response.statusCode() == 200) {
+      return Optional.of(readTree(method, response.body()));
+    }
+    TwirpError error = readError(response);
+    if (NOT_FOUND.equals(error.code())) {
+      return Optional.empty();
+    }
+    String debugInfo =
+        String.format(
+            "Videoserver %s failed with status %d%s: %s",
+            method,
+            response.statusCode(),
+            error.code() == null ? "" : " (" + error.code() + ")",
+            error.message());
+    if (UNAVAILABLE.equals(error.code())
+        || (error.code() == null && List.of(502, 503, 504).contains(response.statusCode()))) {
+      throw new VideoServerUnreachableException(debugInfo);
+    }
+    throw new TwirpException(error.code(), debugInfo);
   }
 
-  private String buildVideoServerUrl(String connectionId) {
-    return String.join("", buildVideoServerUrl() + String.format("/%s", connectionId));
+  private HttpResponse<String> post(String method, String body, String token) {
+    return send(
+        HttpRequest.newBuilder(uri(ROOM_SERVICE_PATH + method))
+            .timeout(TIMEOUT)
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + token)
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .build());
   }
 
-  private String buildVideoServerUrl(String connectionId, String handleId) {
-    return String.join("", buildVideoServerUrl(), String.format("/%s/%s", connectionId, handleId));
+  private HttpResponse<String> send(HttpRequest request) {
+    try {
+      return httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+    } catch (IOException e) {
+      throw new VideoServerUnreachableException(
+          "Videoserver not reachable at " + request.uri().getPath(), e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new VideoServerUnreachableException(
+          "Interrupted while calling the videoserver at " + request.uri().getPath(), e);
+    }
+  }
+
+  private URI uri(String path) {
+    return URI.create(resolveUrl(videoServerUrl + path));
+  }
+
+  private TwirpError readError(HttpResponse<String> response) {
+    try {
+      JsonNode error = objectMapper.readTree(response.body());
+      if (error != null && error.hasNonNull("code")) {
+        return new TwirpError(error.get("code").asText(), error.path("msg").asText());
+      }
+    } catch (JsonProcessingException e) {
+      // not a Twirp error: the mesh or the authentication layer answered in plain text
+    }
+    return new TwirpError(null, response.body());
+  }
+
+  private JsonNode readTree(String method, String body) {
+    try {
+      return objectMapper.readTree(body);
+    } catch (JsonProcessingException e) {
+      throw new VideoServerException("Unreadable videoserver " + method + " response", e);
+    }
+  }
+
+  private VideoServerParticipant toParticipant(JsonNode participant) {
+    List<VideoServerParticipant.Track> tracks = new ArrayList<>();
+    participant
+        .path("tracks")
+        .forEach(
+            track ->
+                tracks.add(
+                    new VideoServerParticipant.Track(
+                        track.path("sid").asText(),
+                        track.path("source").asText(),
+                        track.path("muted").asBoolean(false))));
+    return new VideoServerParticipant(participant.path("identity").asText(), List.copyOf(tracks));
+  }
+
+  private record TwirpError(@Nullable String code, String message) {}
+
+  private static final class TwirpException extends VideoServerException {
+
+    private final transient String code;
+
+    private TwirpException(@Nullable String code, String debugInfo) {
+      super(debugInfo);
+      this.code = code;
+    }
+
+    private String code() {
+      return code;
+    }
   }
 }

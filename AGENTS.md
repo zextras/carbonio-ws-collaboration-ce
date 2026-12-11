@@ -19,8 +19,8 @@
 - `openapi` and `core` are published as Maven jars, `it` as a test-jar (`carbonio-ws-collaboration-ce-*`, version
   `${revision}${changelist}`) and consumed by downstream projects that subclass CE classes, override protected
   hooks and extend `ExtensionModule`. Keep public classes, protected hooks and extension modules backward compatible.
-- Meeting-scoped Janus calls in `VideoServerServiceImpl` must go through `clientFor` / `clientForNewMeeting`,
-  never the injected client field directly (only `isAlive()` may); `VideoServerServiceImplTest` enforces this.
+- Meeting-scoped LiveKit calls in `VideoServerServiceImpl` must go through `clientOf` / `clientForNewMeeting`,
+  never the injected client field directly (only `probeTargets()` may); `VideoServerServiceImplTest` enforces this.
 
 ## Framework
 

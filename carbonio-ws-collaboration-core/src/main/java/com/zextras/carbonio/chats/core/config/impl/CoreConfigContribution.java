@@ -72,7 +72,8 @@ public class CoreConfigContribution implements ConfigContribution {
     mappings.put(
         ConfigName.CONNECTION_TIMEOUT_IN_MILLI,
         "carbonio-ws-collaboration/broker/connection-timeout-in-milli");
-    mappings.put(ConfigName.VIDEO_SERVER_TOKEN, "carbonio-videoserver/api-secret");
+    mappings.put(ConfigName.VIDEO_SERVER_API_KEY, "carbonio-videoserver/livekit/api-key");
+    mappings.put(ConfigName.VIDEO_SERVER_API_SECRET, "carbonio-videoserver/livekit/api-secret");
     mappings.put(
         ConfigName.MESSAGE_DISPATCHER_DATABASE_HOST, "carbonio-message-dispatcher-db/db-host");
     mappings.put(
@@ -85,11 +86,6 @@ public class CoreConfigContribution implements ConfigContribution {
     mappings.put(
         ConfigName.MESSAGE_DISPATCHER_DATABASE_PASSWORD,
         "carbonio-message-dispatcher-db/db-password");
-    mappings.put(
-        ConfigName.VIDEO_ROOM_BITRATE, "carbonio-ws-collaboration/meeting/videoroom-bitrate");
-    mappings.put(
-        ConfigName.VIDEO_ROOM_BITRATE_CAP,
-        "carbonio-ws-collaboration/meeting/videoroom-bitrate-cap");
     mappings.put(ConfigName.MAX_THREADS, "carbonio-ws-collaboration/server/max-threads");
     mappings.put(ConfigName.MIN_THREADS, "carbonio-ws-collaboration/server/min-threads");
     mappings.put(
@@ -135,9 +131,8 @@ public class CoreConfigContribution implements ConfigContribution {
             ConfigName.VIDEO_SERVER_PORT,
             ConfigName.STORAGES_HOST,
             ConfigName.STORAGES_PORT,
-            ConfigName.VIDEO_SERVER_TOKEN,
-            ConfigName.VIDEO_ROOM_BITRATE,
-            ConfigName.VIDEO_ROOM_BITRATE_CAP,
+            ConfigName.VIDEO_SERVER_API_KEY,
+            ConfigName.VIDEO_SERVER_API_SECRET,
             ConfigName.MESSAGE_DISPATCHER_DATABASE_HOST,
             ConfigName.MESSAGE_DISPATCHER_DATABASE_PORT,
             ConfigName.MAX_THREADS,

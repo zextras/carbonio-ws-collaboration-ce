@@ -4,6 +4,36 @@ This document tracks internal changes related to API versioning, both for the RE
 
 ---
 
+## Version 1.7.0
+
+### Changes (1.7.0)
+
+The videoserver is LiveKit: the browser negotiates media with it directly, so WSC no longer relays
+SDP. Clients of earlier versions keep every other endpoint and event, but cannot send or receive
+meeting media.
+
+- **API**: Added GET `/meetings/{meetingId}/media/connection` — returns `MediaConnection
+  { path, token }`: `path` is the videoserver signalling path relative to the current host
+  (`/services/videoserver`, with `/<service_id>` appended in the Advanced edition), `token` the access
+  token for the meeting's media room (valid 5 minutes to connect; the videoserver refreshes it while
+  connected). The room is created on the videoserver if needed. `404 Not Found` when the meeting does
+  not exist or the user is not one of its participants, `400 Bad Request` when the meeting is not
+  active, `424 Failed Dependency` when no videoserver is reachable.
+- **API**: Removed PUT `/meetings/{meetingId}/media/answer`, `/media/subscribe`, `/media/quality`,
+  `/audio/offer`, `/audio/iceRestart`, `/video/iceRestart` and `/screen/iceRestart`, and the `sdp`
+  field of `MediaStreamSettings`. PUT `/meetings/{meetingId}/media` no longer requires `sdp` to enable
+  a stream: it only updates the flag and sends `MeetingMediaStreamChanged` (`active` true or false) to
+  the meeting participants.
+- **API**: PUT `/meetings/{meetingId}/audio` with `userToModerate` also mutes the target's microphone
+  on the videoserver (soft mute: the user can unmute).
+- **WebSocket (outbound)**: Removed `MeetingAudioAnswered`, `MeetingSdpOffered`,
+  `MeetingSdpAnswered`, `MeetingParticipantTalking`, `MeetingParticipantSubscribed` and
+  `MeetingParticipantUplinkStatusChanged`: the videoserver provides these to the client.
+- **WebSocket (inbound)**: Removed the `UplinkStatusUpdate` frame (now ignored). `IceRestart`
+  keeps its meaning: it re-binds the meeting participant to the new events socket.
+
+---
+
 ## Version 1.6.16
 
 ### Changes (1.6.16)

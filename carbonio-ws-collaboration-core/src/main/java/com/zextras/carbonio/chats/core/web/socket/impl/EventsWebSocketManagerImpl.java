@@ -30,7 +30,6 @@ import jakarta.websocket.OnOpen;
 import jakarta.websocket.Session;
 import jakarta.websocket.server.ServerEndpoint;
 import java.io.IOException;
-import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -90,7 +89,6 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
       switch (type) {
         case "ping", "PING", "Ping" -> sendPong(session);
         case "IceRestart" -> onIceRestart(session, node);
-        case "UplinkStatusUpdate" -> onUplinkStatusUpdate(session, node);
         default ->
             ChatsLogger.info(
                 String.format("Unknown event type '%s' when parsing websocket message", type));
@@ -124,46 +122,6 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
     cacheVideoServerSession.remove(userId, meetingId);
     participantService.updateParticipantQueueId(
         userId, UUID.fromString(meetingId), UUID.fromString(session.getId()));
-  }
-
-  private void onUplinkStatusUpdate(Session session, ObjectNode node) {
-    try {
-      Optional<JsonNode> optMeetingIdNode = getKey(node, "meetingId");
-      Optional<JsonNode> optChangedAtNode = getKey(node, "changedAt");
-      if (optMeetingIdNode.isEmpty() || optChangedAtNode.isEmpty()) return;
-
-      participantService.relayUplinkStatus(
-          optMeetingIdNode.get().asText(),
-          parseNetworkScore(node),
-          optChangedAtNode.get().asLong(),
-          parseToUserId(node),
-          userIdOf(session),
-          parseTier(node, "maxUplinkTier"),
-          parseTier(node, "maxHardwareTier"));
-    } catch (Exception e) {
-      ChatsLogger.debug("Dropped malformed UplinkStatusUpdate message: " + e.getMessage(), e);
-    }
-  }
-
-  private String parseToUserId(ObjectNode node) {
-    return getKey(node, "to")
-        .filter(to -> !to.isNull() && !to.asText().isEmpty())
-        .map(JsonNode::asText)
-        .orElse(null);
-  }
-
-  private BigDecimal parseNetworkScore(ObjectNode node) {
-    JsonNode networkScoreNode = node.get("networkScore");
-    return networkScoreNode != null && networkScoreNode.isNumber()
-        ? networkScoreNode.decimalValue()
-        : null;
-  }
-
-  private Integer parseTier(ObjectNode node, String field) {
-    JsonNode tierNode = node.get(field);
-    if (tierNode == null || !tierNode.isInt()) return null;
-    int tier = tierNode.intValue();
-    return tier >= 0 && tier <= 2 ? tier : null;
   }
 
   @Override

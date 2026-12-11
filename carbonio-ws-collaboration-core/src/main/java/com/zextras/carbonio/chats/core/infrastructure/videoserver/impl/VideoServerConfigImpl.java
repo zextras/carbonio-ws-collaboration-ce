@@ -4,41 +4,35 @@
 
 package com.zextras.carbonio.chats.core.infrastructure.videoserver.impl;
 
+import com.google.inject.Inject;
+import com.google.inject.Singleton;
+import com.zextras.carbonio.chats.core.config.AppConfig;
+import com.zextras.carbonio.chats.core.config.ConfigName;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerConfig;
+import java.util.Optional;
 
+// read on every call: the videoserver setup may write the key pair after this service started
+@Singleton
 public class VideoServerConfigImpl implements VideoServerConfig {
 
-  private String apiSecret;
-  private Integer bitrate;
-  private Boolean bitrateCap;
+  private final AppConfig appConfig;
 
-  @Override
-  public String getApiSecret() {
-    return apiSecret;
+  @Inject
+  public VideoServerConfigImpl(AppConfig appConfig) {
+    this.appConfig = appConfig;
   }
 
   @Override
-  public int getBitrate() {
-    return bitrate;
+  public Optional<String> getApiKey() {
+    return read(ConfigName.VIDEO_SERVER_API_KEY);
   }
 
   @Override
-  public boolean getBitrateCap() {
-    return bitrateCap;
+  public Optional<String> getApiSecret() {
+    return read(ConfigName.VIDEO_SERVER_API_SECRET);
   }
 
-  public VideoServerConfigImpl apiSecret(String apiSecret) {
-    this.apiSecret = apiSecret;
-    return this;
-  }
-
-  public VideoServerConfigImpl bitrate(Integer bitrate) {
-    this.bitrate = bitrate;
-    return this;
-  }
-
-  public VideoServerConfigImpl bitrateCap(Boolean bitrateCap) {
-    this.bitrateCap = bitrateCap;
-    return this;
+  private Optional<String> read(ConfigName name) {
+    return appConfig.get(String.class, name).map(String::trim).filter(value -> !value.isEmpty());
   }
 }

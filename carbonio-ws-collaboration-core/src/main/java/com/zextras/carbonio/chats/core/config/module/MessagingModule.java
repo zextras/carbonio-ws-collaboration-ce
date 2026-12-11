@@ -129,13 +129,6 @@ public class MessagingModule extends AbstractModule {
     return connect(factory, "consumer");
   }
 
-  @Singleton
-  @Provides
-  @Named("videoserver")
-  Connection getVideoServerConnection(ConnectionFactory factory) {
-    return connect(factory, "videoserver");
-  }
-
   private static Connection connect(ConnectionFactory factory, String role) {
     try {
       return factory.newConnection(connectionName(role));
@@ -149,21 +142,6 @@ public class MessagingModule extends AbstractModule {
       return "carbonio-ws-collaboration-" + role + "@" + InetAddress.getLocalHost().getHostName();
     } catch (UnknownHostException e) {
       return "carbonio-ws-collaboration-" + role;
-    }
-  }
-
-  @Singleton
-  @Provides
-  @Named("videoserver")
-  private Channel getVideoServerChannel(@Named("videoserver") Connection connection) {
-    if (connection == null || !connection.isOpen()) {
-      throw new EventDispatcherException("Message broker connection is not up!");
-    }
-    try {
-      return connection.createChannel();
-    } catch (IOException e) {
-      throw new EventDispatcherException(
-          "Could not create channel on message broker connection", e);
     }
   }
 }

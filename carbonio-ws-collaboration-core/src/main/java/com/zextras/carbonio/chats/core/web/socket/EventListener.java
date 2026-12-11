@@ -36,9 +36,6 @@ public class EventListener {
   private static final String EXCHANGE = "wsc.events";
   private static final String USERS_HEADER = "users";
   private static final String QUEUE_ID_HEADER = "queueId";
-  private static final String VIDEO_SERVER_HEADER = "videoserver";
-  private static final String VIDEO_SERVER_STARTED_HEADER = "videoserver-started";
-  private static final String VIDEO_SERVER_SHUTDOWN_HEADER = "videoserver-shutdown";
   private static final int MAX_QUEUE_LENGTH = 10_000;
 
   private final Connection connection;
@@ -127,22 +124,9 @@ public class EventListener {
 
   private void deliver(Delivery delivery) {
     try {
-      Map<String, Object> headers = delivery.getProperties().getHeaders();
-      Object videoServer = headers == null ? null : headers.get(VIDEO_SERVER_HEADER);
-      if (videoServer != null) notifyVideoServerStatus(videoServer.toString(), headers);
-      else send(recipientsOf(headers), delivery.getBody());
+      send(recipientsOf(delivery.getProperties().getHeaders()), delivery.getBody());
     } catch (RuntimeException e) {
       ChatsLogger.warn("Event listener skipped an event it could not read", e);
-    }
-  }
-
-  private void notifyVideoServerStatus(String videoServer, Map<String, Object> headers) {
-    if (Boolean.TRUE.equals(headers.get(VIDEO_SERVER_SHUTDOWN_HEADER))) {
-      videoServerMonitor.onShutdown(videoServer);
-    } else if (Boolean.TRUE.equals(headers.get(VIDEO_SERVER_STARTED_HEADER))) {
-      videoServerMonitor.onStarted(videoServer);
-    } else {
-      videoServerMonitor.onHeartbeat(videoServer);
     }
   }
 
