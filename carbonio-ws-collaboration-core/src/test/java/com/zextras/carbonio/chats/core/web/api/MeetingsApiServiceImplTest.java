@@ -11,6 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.zextras.carbonio.chats.api.MeetingsApiService;
@@ -21,12 +22,17 @@ import com.zextras.carbonio.chats.core.data.type.JoinStatus;
 import com.zextras.carbonio.chats.core.data.type.UserType;
 import com.zextras.carbonio.chats.core.exception.EventDispatcherException;
 import com.zextras.carbonio.chats.core.exception.ForbiddenException;
+import com.zextras.carbonio.chats.core.exception.NotFoundException;
+import com.zextras.carbonio.chats.core.exception.UnauthorizedException;
+import com.zextras.carbonio.chats.core.exception.VideoServerException;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerConnection;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.service.MeetingService;
 import com.zextras.carbonio.chats.core.service.ParticipantService;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
 import com.zextras.carbonio.chats.model.JoinSettingsDto;
-import com.zextras.carbonio.chats.model.MediaQualityRequestDto;
+import com.zextras.carbonio.chats.model.MediaConnectionDto;
+import com.zextras.carbonio.chats.model.MediaStreamSettingsDto;
 import com.zextras.carbonio.chats.model.NewMeetingDataDto;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
@@ -239,19 +245,62 @@ class MeetingsApiServiceImplTest {
   }
 
   @Test
-  void updateSubscribedMediaQuality_returns204() throws Exception {
+  void getMediaConnection_returnsThePathAndTokenOfTheParticipant() throws Exception {
     when(securityContext.getUserPrincipal()).thenReturn(user1);
-    MediaQualityRequestDto dto =
-        MediaQualityRequestDto.create()
-            .userId(UUID.randomUUID().toString())
-            .type(MediaQualityRequestDto.TypeEnum.VIDEO)
-            .mid("0")
-            .substream(1);
+    when(participantService.getMediaConnection(meetingId, user1))
+        .thenReturn(new VideoServerConnection("/services/videoserver", "fixture-token"));
 
-    Response response =
-        meetingsApiService.updateSubscribedMediaQuality(meetingId, dto, securityContext);
+    Response response = meetingsApiService.getMediaConnection(meetingId, securityContext);
+
+    assertEquals(Status.OK.getStatusCode(), response.getStatus());
+    assertEquals(
+        MediaConnectionDto.create().path("/services/videoserver").token("fixture-token"),
+        response.getEntity());
+  }
+
+  @Test
+  void getMediaConnection_withoutAUser_isUnauthorized() {
+    when(securityContext.getUserPrincipal()).thenReturn(null);
+
+    assertThrows(
+        UnauthorizedException.class,
+        () -> meetingsApiService.getMediaConnection(meetingId, securityContext));
+    verifyNoInteractions(participantService);
+  }
+
+  @Test
+  void getMediaConnection_whileNoVideoServerIsReachable_failsWithoutAToken() {
+    doThrow(new VideoServerException("No video server is reachable from this instance"))
+        .when(videoServerMonitor)
+        .checkAvailability();
+    when(securityContext.getUserPrincipal()).thenReturn(user1);
+
+    assertThrows(
+        VideoServerException.class,
+        () -> meetingsApiService.getMediaConnection(meetingId, securityContext));
+    verifyNoInteractions(participantService);
+  }
+
+  @Test
+  void getMediaConnection_forANonParticipant_isNotFound() {
+    when(securityContext.getUserPrincipal()).thenReturn(user1);
+    when(participantService.getMediaConnection(meetingId, user1))
+        .thenThrow(new NotFoundException("not a participant"));
+
+    assertThrows(
+        NotFoundException.class,
+        () -> meetingsApiService.getMediaConnection(meetingId, securityContext));
+  }
+
+  @Test
+  void updateMediaStream_enablingWithoutAnSdp_isAccepted() throws Exception {
+    when(securityContext.getUserPrincipal()).thenReturn(user1);
+    MediaStreamSettingsDto settings =
+        MediaStreamSettingsDto.create().enabled(true).type(MediaStreamSettingsDto.TypeEnum.VIDEO);
+
+    Response response = meetingsApiService.updateMediaStream(meetingId, settings, securityContext);
 
     assertEquals(Status.NO_CONTENT.getStatusCode(), response.getStatus());
-    verify(participantService, times(1)).updateSubscribedMediaQuality(meetingId, dto, user1);
+    verify(participantService, times(1)).updateMediaStream(meetingId, settings, user1);
   }
 }

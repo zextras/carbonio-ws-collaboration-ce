@@ -37,13 +37,6 @@ class MessagingModuleTest {
   }
 
   @Test
-  void videoServerConnection_isNamedAfterItsRole() throws Exception {
-    module.getVideoServerConnection(factory);
-
-    verify(factory).newConnection(startsWith("carbonio-ws-collaboration-videoserver@"));
-  }
-
-  @Test
   void consumerConnection_isNamedAfterItsRole() throws Exception {
     module.getConsumerConnection(factory);
 

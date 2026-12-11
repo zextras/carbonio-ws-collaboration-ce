@@ -37,6 +37,11 @@ public class MeetingBuilder {
     return this;
   }
 
+  public MeetingBuilder active(boolean active) {
+    meeting.active(active);
+    return this;
+  }
+
   public MeetingBuilder createdAt(OffsetDateTime createdAt) {
     try {
       Field createdAtField = Meeting.class.getDeclaredField("createdAt");

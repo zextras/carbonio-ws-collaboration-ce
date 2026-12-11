@@ -5,215 +5,449 @@
 package com.zextras.carbonio.chats.core.infrastructure.videoserver.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import com.zextras.carbonio.chats.core.annotations.UnitTest;
 import com.zextras.carbonio.chats.core.exception.VideoServerException;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.request.VideoServerMessageRequest;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.PongResponse;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.VideoServerResponse;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.audiobridge.AudioBridgeResponse;
-import com.zextras.carbonio.chats.core.infrastructure.videoserver.data.response.videoroom.VideoRoomResponse;
-import com.zextras.carbonio.chats.core.web.utility.HttpClient;
-import java.io.ByteArrayInputStream;
+import com.zextras.carbonio.chats.core.exception.VideoServerUnreachableException;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerConfig;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerParticipant;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayDeque;
+import java.util.Base64;
+import java.util.List;
 import java.util.Map;
-import org.apache.http.HttpEntity;
-import org.apache.http.StatusLine;
-import org.apache.http.client.methods.CloseableHttpResponse;
+import java.util.Optional;
+import java.util.Queue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+@UnitTest
 class VideoServerHttpClientTest {
 
-  private final HttpClient httpClient;
-  private final ObjectMapper objectMapper;
-  private final VideoServerHttpClient videoServerHttpClient;
+  private static final Instant NOW = Instant.parse("2026-12-11T10:00:00Z");
+  private static final String ROOM = "3a7f5a0e-1a2b-4c3d-8e9f-001122334455";
+  private static final String USER = "9b2e1f30-0000-4000-8000-000000000001";
 
-  private final String videoServerURL = "http://127.78.0.4:20006";
+  private final ObjectMapper objectMapper = new ObjectMapper();
+  private final VideoServerConfig config = mock(VideoServerConfig.class);
+  private final List<Recorded> requests = new CopyOnWriteArrayList<>();
+  private final Queue<Reply> replies = new ArrayDeque<>();
+  private HttpServer server;
+  private String baseUrl;
 
-  private final String janusEndpoint = "/janus";
-  private final String janusInfoEndpoint = "/info";
+  private record Recorded(
+      String method, String path, String query, String auth, String type, String body) {}
 
-  public VideoServerHttpClientTest() {
-    this.httpClient = mock(HttpClient.class);
-    this.objectMapper = new ObjectMapper();
-    this.videoServerHttpClient =
-        new VideoServerHttpClient(httpClient, videoServerURL, objectMapper);
+  private record Reply(int status, String contentType, String body) {}
+
+  @BeforeEach
+  void startServer() throws IOException {
+    when(config.getApiKey()).thenReturn(Optional.of("test-key"));
+    when(config.getApiSecret()).thenReturn(Optional.of("test-secret-that-is-only-a-fixture"));
+    server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          requests.add(
+              new Recorded(
+                  exchange.getRequestMethod(),
+                  exchange.getRequestURI().getPath(),
+                  exchange.getRequestURI().getQuery(),
+                  exchange.getRequestHeaders().getFirst("Authorization"),
+                  exchange.getRequestHeaders().getFirst("Content-Type"),
+                  new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+          Reply reply;
+          synchronized (replies) {
+            reply = replies.isEmpty() ? new Reply(200, "application/json", "{}") : replies.poll();
+          }
+          byte[] body = reply.body().getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().add("Content-Type", reply.contentType());
+          exchange.sendResponseHeaders(reply.status(), body.length == 0 ? -1 : body.length);
+          if (body.length > 0) exchange.getResponseBody().write(body);
+          exchange.close();
+        });
+    server.start();
+    baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
   }
 
   @AfterEach
-  void mocksCheck() {
-    verifyNoMoreInteractions(httpClient);
+  void stopServer() {
+    server.stop(0);
   }
 
-  private void mockResponse(String url, int statusCode, Object bodyResponse) throws IOException {
-    CloseableHttpResponse sessionResponse = mock(CloseableHttpResponse.class);
-    StatusLine sessionStatusLine = mock(StatusLine.class);
-    HttpEntity sessionHttpEntity = mock(HttpEntity.class);
-    when(sessionResponse.getStatusLine()).thenReturn(sessionStatusLine);
-    when(sessionResponse.getEntity()).thenReturn(sessionHttpEntity);
-    when(sessionStatusLine.getStatusCode()).thenReturn(statusCode);
-    when(sessionHttpEntity.getContent())
-        .thenReturn(
-            new ByteArrayInputStream(
-                objectMapper.writeValueAsString(bodyResponse).getBytes(StandardCharsets.UTF_8)));
-    when(httpClient.sendPost(eq(url), any(), anyString())).thenReturn(sessionResponse);
-    when(httpClient.sendGet(eq(url), any())).thenReturn(sessionResponse);
+  private void reply(int status, String body) {
+    replies.add(new Reply(status, "application/json", body));
   }
 
-  @Test
-  @DisplayName("Send get info http request to video server service")
-  void sendIsAliveHttpRequestCorrectly() throws IOException {
-    String url = videoServerURL + janusEndpoint + janusInfoEndpoint;
-    mockResponse(url, 200, PongResponse.create());
-
-    VideoServerResponse videoServerResponse = videoServerHttpClient.sendGetInfoRequest();
-
-    assertEquals(VideoServerResponse.create(), videoServerResponse);
-
-    verify(httpClient, times(1)).sendGet(url, Map.of("Content-Type", "application/json"));
+  private void replyText(int status, String body) {
+    replies.add(new Reply(status, "text/plain", body));
   }
 
-  @Test
-  @DisplayName(
-      "throws video server exception if video server service returns error sending info request")
-  void throwsVideoServerExceptionWhenErrorOccursSendingInfoRequest() throws IOException {
-    String url = videoServerURL + janusEndpoint + janusInfoEndpoint;
-    mockResponse(url, 404, null);
-
-    assertThrows(
-        VideoServerException.class,
-        videoServerHttpClient::sendGetInfoRequest,
-        "Could not get any response by video server");
-
-    verify(httpClient, times(1)).sendGet(url, Map.of("Content-Type", "application/json"));
+  private VideoServerHttpClient client() {
+    return client(baseUrl);
   }
 
-  @Test
-  @DisplayName("Send video server http request to video server service")
-  void sendVideoServerHttpRequestCorrectly() throws IOException {
-    String url = videoServerURL + janusEndpoint;
-    mockResponse(url, 200, VideoServerResponse.create());
-
-    VideoServerResponse videoServerResponse =
-        videoServerHttpClient.sendVideoServerRequest(VideoServerMessageRequest.create());
-
-    assertEquals(VideoServerResponse.create(), videoServerResponse);
-
-    verify(httpClient, times(1))
-        .sendPost(
-            url,
-            Map.of("Content-Type", "application/json"),
-            objectMapper.writeValueAsString(VideoServerMessageRequest.create()));
+  private VideoServerHttpClient client(String url) {
+    return new VideoServerHttpClient(
+        HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(),
+        url,
+        objectMapper,
+        new LiveKitAccessTokens(config, objectMapper, Clock.fixed(NOW, ZoneOffset.UTC)));
   }
 
-  @Test
-  @DisplayName(
-      "throws video server exception if video server service returns error sending video server"
-          + " request")
-  void throwsVideoServerExceptionWhenErrorOccursSendingVideoServerRequest() throws IOException {
-    String url = videoServerURL + janusEndpoint;
-    mockResponse(url, 404, null);
-
-    assertThrows(
-        VideoServerException.class,
-        () -> videoServerHttpClient.sendVideoServerRequest(VideoServerMessageRequest.create()));
-
-    verify(httpClient, times(1))
-        .sendPost(
-            url,
-            Map.of("Content-Type", "application/json"),
-            objectMapper.writeValueAsString(VideoServerMessageRequest.create()));
+  private JsonNode body(Recorded request) throws IOException {
+    return objectMapper.readTree(request.body());
   }
 
-  @Test
-  @DisplayName("Send http request to video server service for audio bridge")
-  void sendAudioBridgeHttpRequestCorrectly() throws IOException {
-    String url = videoServerURL + janusEndpoint + "/connectionId" + "/handleId";
-    mockResponse(url, 200, AudioBridgeResponse.create());
-
-    AudioBridgeResponse audioBridgeResponse =
-        videoServerHttpClient.sendAudioBridgeRequest(
-            "connectionId", "handleId", VideoServerMessageRequest.create());
-
-    assertEquals(AudioBridgeResponse.create(), audioBridgeResponse);
-
-    verify(httpClient, times(1))
-        .sendPost(
-            url,
-            Map.of("Content-Type", "application/json"),
-            objectMapper.writeValueAsString(VideoServerMessageRequest.create()));
+  private JsonNode claims(Recorded request) throws IOException {
+    String token = request.auth().substring("Bearer ".length());
+    return objectMapper.readTree(Base64.getUrlDecoder().decode(token.split("\\.")[1]));
   }
 
-  @Test
-  @DisplayName(
-      "throws video server exception if video server service returns error sending audio bridge"
-          + " request")
-  void throwsVideoServerExceptionWhenErrorOccursSendingAudioBridgeRequest() throws IOException {
-    String url = videoServerURL + janusEndpoint + "/connectionId" + "/handleId";
-    mockResponse(url, 404, null);
-
-    assertThrows(
-        VideoServerException.class,
-        () ->
-            videoServerHttpClient.sendAudioBridgeRequest(
-                "connectionId", "handleId", VideoServerMessageRequest.create()));
-
-    verify(httpClient, times(1))
-        .sendPost(
-            url,
-            Map.of("Content-Type", "application/json"),
-            objectMapper.writeValueAsString(VideoServerMessageRequest.create()));
+  private Recorded only() {
+    assertEquals(1, requests.size());
+    return requests.getFirst();
   }
 
-  @Test
-  @DisplayName("Send http request to video server service for video room")
-  void sendVideoRoomHttpRequestCorrectly() throws IOException {
-    String url = videoServerURL + janusEndpoint + "/connectionId" + "/handleId";
-    mockResponse(url, 200, VideoRoomResponse.create());
+  @Nested
+  class RequestShape {
 
-    VideoRoomResponse videoRoomResponse =
-        videoServerHttpClient.sendVideoRoomRequest(
-            "connectionId", "handleId", VideoServerMessageRequest.create());
+    @Test
+    void createRoom_postsTheRoomNameWithARoomCreateToken() throws IOException {
+      client().createRoom(ROOM);
 
-    assertEquals(VideoRoomResponse.create(), videoRoomResponse);
+      Recorded request = only();
+      assertEquals("POST", request.method());
+      assertEquals("/twirp/livekit.RoomService/CreateRoom", request.path());
+      assertEquals("application/json", request.type());
+      assertEquals(Map.of("name", ROOM), objectMapper.convertValue(body(request), Map.class));
+      JsonNode claims = claims(request);
+      assertEquals("test-key", claims.get("iss").asText());
+      assertFalse(claims.has("sub"));
+      assertEquals(objectMapper.readTree("{\"roomCreate\":true}"), claims.get("video"));
+      assertEquals(NOW.getEpochSecond() + 60, claims.get("exp").asLong());
+    }
 
-    verify(httpClient, times(1))
-        .sendPost(
-            url,
-            Map.of("Content-Type", "application/json"),
-            objectMapper.writeValueAsString(VideoServerMessageRequest.create()));
+    @Test
+    void deleteRoom_postsTheRoomWithARoomCreateToken() throws IOException {
+      assertTrue(client().deleteRoom(ROOM));
+
+      Recorded request = only();
+      assertEquals("/twirp/livekit.RoomService/DeleteRoom", request.path());
+      assertEquals(Map.of("room", ROOM), objectMapper.convertValue(body(request), Map.class));
+      assertEquals(objectMapper.readTree("{\"roomCreate\":true}"), claims(request).get("video"));
+    }
+
+    @Test
+    void removeParticipant_revokesTokensIssuedBeforeTheGivenSecond_withARoomAdminToken()
+        throws IOException {
+      client().removeParticipant(ROOM, USER, NOW.plusMillis(900));
+
+      Recorded request = only();
+      assertEquals("/twirp/livekit.RoomService/RemoveParticipant", request.path());
+      assertEquals(
+          objectMapper.readTree(
+              "{\"room\":\""
+                  + ROOM
+                  + "\",\"identity\":\""
+                  + USER
+                  + "\",\"revoke_token_ts\":"
+                  + NOW.getEpochSecond()
+                  + "}"),
+          body(request));
+      assertEquals(
+          objectMapper.readTree("{\"room\":\"" + ROOM + "\",\"roomAdmin\":true}"),
+          claims(request).get("video"));
+    }
+
+    @Test
+    void removeParticipant_withoutACutoff_sendsNoRevocationTime() throws IOException {
+      client().removeParticipant(ROOM, "carbonio-recorder", null);
+
+      assertEquals(
+          objectMapper.readTree(
+              "{\"room\":\"" + ROOM + "\",\"identity\":\"carbonio-recorder\"}"),
+          body(only()));
+    }
+
+    @Test
+    void getParticipant_readsItsTracks() throws IOException {
+      reply(
+          200,
+          "{\"sid\":\"PA_1\",\"identity\":\""
+              + USER
+              + "\",\"state\":\"ACTIVE\",\"tracks\":["
+              + "{\"sid\":\"TR_cam\",\"type\":\"VIDEO\",\"source\":\"CAMERA\",\"muted\":false},"
+              + "{\"sid\":\"TR_mic\",\"type\":\"AUDIO\",\"source\":\"MICROPHONE\",\"muted\":false},"
+              + "{\"sid\":\"TR_mic2\",\"type\":\"AUDIO\",\"source\":\"MICROPHONE\",\"muted\":true}],"
+              + "\"joined_at\":\"1765447200\"}");
+
+      VideoServerParticipant participant = client().getParticipant(ROOM, USER).orElseThrow();
+
+      assertEquals(USER, participant.identity());
+      assertEquals(3, participant.tracks().size());
+      assertEquals(
+          List.of(new VideoServerParticipant.Track("TR_mic", "MICROPHONE", false)),
+          participant.unmutedMicrophones());
+      Recorded request = only();
+      assertEquals("/twirp/livekit.RoomService/GetParticipant", request.path());
+      assertEquals(
+          objectMapper.readTree("{\"room\":\"" + ROOM + "\",\"identity\":\"" + USER + "\"}"),
+          body(request));
+      assertEquals(
+          objectMapper.readTree("{\"room\":\"" + ROOM + "\",\"roomAdmin\":true}"),
+          claims(request).get("video"));
+    }
+
+    @Test
+    void mutePublishedTrack_mutesTheGivenTrack() throws IOException {
+      client().mutePublishedTrack(ROOM, USER, "TR_mic");
+
+      Recorded request = only();
+      assertEquals("/twirp/livekit.RoomService/MutePublishedTrack", request.path());
+      assertEquals(
+          objectMapper.readTree(
+              "{\"room\":\""
+                  + ROOM
+                  + "\",\"identity\":\""
+                  + USER
+                  + "\",\"track_sid\":\"TR_mic\",\"muted\":true}"),
+          body(request));
+    }
+
+    @Test
+    void updateRoomMetadata_sendsTheMetadataAsAString() throws IOException {
+      assertTrue(client().updateRoomMetadata(ROOM, "{\"recording\":{\"session\":\"s1\"}}"));
+
+      Recorded request = only();
+      assertEquals("/twirp/livekit.RoomService/UpdateRoomMetadata", request.path());
+      assertEquals(ROOM, body(request).get("room").asText());
+      assertEquals(
+          "{\"recording\":{\"session\":\"s1\"}}", body(request).get("metadata").asText());
+      assertEquals(
+          objectMapper.readTree("{\"room\":\"" + ROOM + "\",\"roomAdmin\":true}"),
+          claims(request).get("video"));
+    }
+
+    @Test
+    void resolveUrl_routesEveryCall() {
+      VideoServerHttpClient routed =
+          new VideoServerHttpClient(
+              HttpClient.newHttpClient(),
+              baseUrl,
+              objectMapper,
+              new LiveKitAccessTokens(config, objectMapper, Clock.fixed(NOW, ZoneOffset.UTC))) {
+            @Override
+            protected String resolveUrl(String url) {
+              return url + "?service_id=node-1";
+            }
+          };
+
+      routed.createRoom(ROOM);
+      routed.isHealthy();
+
+      assertEquals(List.of("service_id=node-1", "service_id=node-1"),
+          requests.stream().map(Recorded::query).toList());
+    }
   }
 
-  @Test
-  @DisplayName(
-      "throws video server exception if video server service returns error sending video room"
-          + " request")
-  void throwsVideoServerExceptionWhenErrorOccursSendingVideoRoomRequest() throws IOException {
-    String url = videoServerURL + janusEndpoint + "/connectionId" + "/handleId";
-    mockResponse(url, 404, null);
+  @Nested
+  class NotFound {
 
-    assertThrows(
-        VideoServerException.class,
-        () ->
-            videoServerHttpClient.sendVideoRoomRequest(
-                "connectionId", "handleId", VideoServerMessageRequest.create()));
+    @Test
+    void deleteRoom_ofAMissingRoom_returnsFalse() {
+      reply(404, "{\"code\":\"not_found\",\"msg\":\"requested room does not exist\"}");
 
-    verify(httpClient, times(1))
-        .sendPost(
-            url,
-            Map.of("Content-Type", "application/json"),
-            objectMapper.writeValueAsString(VideoServerMessageRequest.create()));
+      assertFalse(client().deleteRoom(ROOM));
+    }
+
+    @Test
+    void updateRoomMetadata_ofAMissingRoom_returnsFalse() {
+      reply(404, "{\"code\":\"not_found\",\"msg\":\"requested room does not exist\"}");
+
+      assertFalse(client().updateRoomMetadata(ROOM, "{}"));
+    }
+
+    @Test
+    void removeParticipant_notInTheRoom_isNotAnError() {
+      reply(404, "{\"code\":\"not_found\",\"msg\":\"participant does not exist\"}");
+
+      client().removeParticipant(ROOM, USER, NOW);
+
+      assertEquals(1, requests.size());
+    }
+
+    @Test
+    void getParticipant_notInTheRoom_isEmpty() {
+      reply(404, "{\"code\":\"not_found\",\"msg\":\"participant does not exist\"}");
+
+      assertTrue(client().getParticipant(ROOM, USER).isEmpty());
+    }
+
+    @Test
+    void mutePublishedTrack_ofAMissingTrack_fails() {
+      reply(404, "{\"code\":\"not_found\",\"msg\":\"track not found\"}");
+
+      assertThrows(VideoServerException.class, () -> client().mutePublishedTrack(ROOM, USER, "TR"));
+    }
+
+    @Test
+    void notFoundFromTheMesh_withoutATwirpBody_fails() {
+      replyText(404, "");
+
+      VideoServerException error =
+          assertThrows(VideoServerException.class, () -> client().deleteRoom(ROOM));
+      assertFalse(error instanceof VideoServerUnreachableException);
+    }
+  }
+
+  @Nested
+  class Errors {
+
+    @Test
+    void rejectedRevocationTime_removesWithTheVideoServerCutoff() throws IOException {
+      reply(
+          400,
+          "{\"code\":\"invalid_argument\",\"msg\":\"revoke_token_ts must be within 60 seconds of current time\"}");
+
+      client().removeParticipant(ROOM, USER, NOW);
+
+      assertEquals(2, requests.size());
+      assertTrue(body(requests.get(0)).has("revoke_token_ts"));
+      assertFalse(body(requests.get(1)).has("revoke_token_ts"));
+    }
+
+    @Test
+    void otherRejectedRequest_fails_asARejection() {
+      reply(500, "{\"code\":\"internal\",\"msg\":\"boom\"}");
+
+      VideoServerException error =
+          assertThrows(VideoServerException.class, () -> client().createRoom(ROOM));
+      assertFalse(error instanceof VideoServerUnreachableException);
+      assertTrue(error.getDebugInfo().contains("(internal): boom"));
+    }
+
+    @Test
+    void permissionDenied_fails_asARejection() {
+      reply(403, "{\"code\":\"permission_denied\",\"msg\":\"no permissions to access the room\"}");
+
+      VideoServerException error =
+          assertThrows(VideoServerException.class, () -> client().removeParticipant(ROOM, USER, NOW));
+      assertFalse(error instanceof VideoServerUnreachableException);
+    }
+
+    @Test
+    void twirpUnavailable_fails_asUnreachable() {
+      reply(503, "{\"code\":\"unavailable\",\"msg\":\"no nodes available\"}");
+
+      assertThrows(VideoServerUnreachableException.class, () -> client().createRoom(ROOM));
+    }
+
+    @Test
+    void meshWithoutAHealthyUpstream_fails_asUnreachable() {
+      replyText(503, "no healthy upstream");
+
+      assertThrows(VideoServerUnreachableException.class, () -> client().createRoom(ROOM));
+    }
+
+    @Test
+    void closedPort_fails_asUnreachable() throws IOException {
+      int port;
+      try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+        port = socket.getLocalPort();
+      }
+
+      assertThrows(
+          VideoServerUnreachableException.class,
+          () -> client("http://127.0.0.1:" + port).createRoom(ROOM));
+    }
+
+    @Test
+    void missingKeyPair_failsWithoutCallingTheVideoServer() {
+      when(config.getApiSecret()).thenReturn(Optional.empty());
+
+      assertThrows(VideoServerException.class, () -> client().createRoom(ROOM));
+      assertTrue(requests.isEmpty());
+    }
+  }
+
+  @Nested
+  class AuthenticationFailure {
+
+    @Test
+    void withTheSameKeyPair_failsAfterOneCall() {
+      replyText(401, "invalid token: square/go-jose: error in cryptographic primitive");
+
+      VideoServerException error =
+          assertThrows(VideoServerException.class, () -> client().createRoom(ROOM));
+      assertFalse(error instanceof VideoServerUnreachableException);
+      assertEquals(1, requests.size());
+    }
+
+    @Test
+    void afterTheKeyPairChanged_retriesOnceWithTheNewPair() throws IOException {
+      when(config.getApiKey())
+          .thenReturn(Optional.of("test-key"))
+          .thenReturn(Optional.of("rotated-key"));
+      replyText(401, "invalid token");
+
+      client().createRoom(ROOM);
+
+      assertEquals(2, requests.size());
+      assertEquals("test-key", claims(requests.get(0)).get("iss").asText());
+      assertEquals("rotated-key", claims(requests.get(1)).get("iss").asText());
+      assertNotEquals(requests.get(0).auth(), requests.get(1).auth());
+    }
+  }
+
+  @Nested
+  class Health {
+
+    @Test
+    void okFromTheRootPath_isHealthy() {
+      replyText(200, "OK");
+
+      assertTrue(client().isHealthy());
+      Recorded request = only();
+      assertEquals("GET", request.method());
+      assertEquals("/", request.path());
+    }
+
+    @Test
+    void notReady_isNotHealthy() {
+      replyText(406, "Not Ready");
+
+      assertFalse(client().isHealthy());
+    }
+
+    @Test
+    void unreachable_isNotHealthy() throws IOException {
+      int port;
+      try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+        port = socket.getLocalPort();
+      }
+
+      assertFalse(client("http://127.0.0.1:" + port).isHealthy());
+    }
   }
 }

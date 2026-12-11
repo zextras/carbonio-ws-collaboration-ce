@@ -14,6 +14,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
@@ -155,30 +156,15 @@ class EventListenerTest {
   }
 
   @Test
-  void videoServerHeartbeat_reachesTheHealthMonitor_andNoSession() throws Exception {
+  void videoServerHeartbeatFromAnOlderInstance_reachesNoSession_andNotTheHealthMonitor()
+      throws Exception {
     Session a1 = openSession("a1", USER_A, "1.6.2");
 
     consumerCallback()
         .handle("tag", delivery(Map.of("videoserver", LongStringHelper.asLongString("vs-1"))));
 
-    verify(videoServerMonitor).onHeartbeat("vs-1");
+    verifyNoInteractions(videoServerMonitor);
     verify(a1.getAsyncRemote(), never()).sendText(anyString());
-  }
-
-  @Test
-  void videoServerShutdown_marksItDownInTheHealthMonitor() throws Exception {
-    consumerCallback()
-        .handle(
-            "tag",
-            delivery(
-                Map.of(
-                    "videoserver",
-                    LongStringHelper.asLongString("vs-1"),
-                    "videoserver-shutdown",
-                    true)));
-
-    verify(videoServerMonitor).onShutdown("vs-1");
-    verify(videoServerMonitor, never()).onHeartbeat(anyString());
   }
 
   @Test
