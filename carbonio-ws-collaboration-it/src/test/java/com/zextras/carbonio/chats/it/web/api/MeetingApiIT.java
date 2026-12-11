@@ -11,13 +11,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zextras.carbonio.chats.api.MeetingsApi;
 import com.zextras.carbonio.chats.core.data.entity.*;
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import com.zextras.carbonio.chats.core.data.entity.Participant;
 import com.zextras.carbonio.chats.core.data.entity.Room;
-import com.zextras.carbonio.chats.core.data.entity.VideoServerMeeting;
 import com.zextras.carbonio.chats.core.data.type.MeetingType;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
 import com.zextras.carbonio.chats.it.annotations.ApiIntegrationTest;
@@ -45,6 +45,7 @@ import com.zextras.carbonio.chats.model.SessionDescriptionProtocolDto;
 import com.zextras.carbonio.chats.model.SubscriptionUpdatesDto;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +56,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.mockserver.verify.VerificationTimes;
 
 @ApiIntegrationTest
 class MeetingApiIT {
@@ -65,8 +67,6 @@ class MeetingApiIT {
   private final ObjectMapper objectMapper;
   private final IntegrationTestUtils integrationTestUtils;
   private final VideoServerMockServer videoServerMockServer;
-  private final com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor
-      videoServerMonitor;
 
   public MeetingApiIT(
       MeetingsApi meetingsApi,
@@ -75,22 +75,38 @@ class MeetingApiIT {
       MeetingTestUtils meetingTestUtils,
       ObjectMapper objectMapper,
       IntegrationTestUtils integrationTestUtils,
-      VideoServerMockServer videoServerMockServer,
-      com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor
-          videoServerMonitor) {
+      VideoServerMockServer videoServerMockServer) {
     this.dispatcher = dispatcher;
     this.participantRepository = participantRepository;
     this.meetingTestUtils = meetingTestUtils;
     this.objectMapper = objectMapper;
     this.integrationTestUtils = integrationTestUtils;
     this.videoServerMockServer = videoServerMockServer;
-    this.videoServerMonitor = videoServerMonitor;
     this.dispatcher.getRegistry().addSingletonResource(meetingsApi);
   }
 
   @org.junit.jupiter.api.BeforeEach
   void setupActiveSessions() {
-    videoServerMonitor.onHeartbeat("janus");
+    meetingTestUtils.openVideoServerAvailability();
+  }
+
+  private void verifyRoomService(String method, String partialBody, VerificationTimes times) {
+    videoServerMockServer.verify(
+        videoServerMockServer.roomServiceRequest(method, partialBody), times);
+  }
+
+  private void verifyNoRoomService(String method) {
+    videoServerMockServer.verify(
+        videoServerMockServer.roomServiceRequest(method), VerificationTimes.exactly(0));
+  }
+
+  private void verifyRemoveParticipant(UUID meetingId, UUID userId) {
+    verifyRoomService(
+        VideoServerMockServer.REMOVE_PARTICIPANT,
+        String.format(
+            "{\"room\":\"%s\",\"identity\":\"%s\",\"revoke_token_ts\":\"${json-unit.any-number}\"}",
+            meetingId, userId),
+        VerificationTimes.once());
   }
 
   private static UUID user1Id;
@@ -246,40 +262,6 @@ class MeetingApiIT {
                   ParticipantBuilder.create(user3Id, user3Queue)
                       .audioStreamOn(false)
                       .videoStreamOn(false)));
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus",
-          "{\"janus\":\"create\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\",\"data\":{\"id\":\"connectionId\"}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId",
-          "{\"janus\":\"attach\",\"transaction\":\"${json-unit.ignore-element}\",\"plugin\":\"janus.plugin.audiobridge\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\",\"data\":{\"id\":\"audioHandleId\"}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/audioHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"create\","
-              + "\"room\":\"${json-unit.ignore-element}\",\"permanent\":false,\"description\":\"${json-unit.ignore-element}\","
-              + "\"sampling_rate\":16000,\"audio_active_packets\":10,\"audio_level_average\":65,\"record\":false,\"is_private\":false,\"audiolevel_event\":true},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\",\"plugindata\":{\"data\":{\"audiobridge\":\"created\",\"room\":\"audioRoomId\"}}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId",
-          "{\"janus\":\"attach\",\"transaction\":\"${json-unit.ignore-element}\",\"plugin\":\"janus.plugin.videoroom\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\",\"data\":{\"id\":\"videoHandleId\"}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/videoHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"create\","
-              + "\"room\":\"${json-unit.ignore-element}\",\"permanent\":false,\"description\":\"${json-unit.ignore-element}\","
-              + "\"publishers\":100,\"bitrate\":8000000,\"bitrate_cap\":true,\"record\":false,\"is_private\":false,\"videocodec\":\"vp8,h264,vp9,h265,av1\"},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\",\"plugindata\":{\"data\":{\"videoroom\":\"created\",\"room\":\"videoRoomId\"}}}",
-          true);
 
       MockHttpResponse response = dispatcher.post(url(meeting1Id), user1Token);
 
@@ -288,11 +270,15 @@ class MeetingApiIT {
           objectMapper.readValue(response.getContentAsString(), new TypeReference<>() {});
       assertEquals(meeting1Id, meeting.getId());
       assertEquals(true, meeting.isActive());
+      verifyRoomService(
+          VideoServerMockServer.CREATE_ROOM,
+          String.format("{\"name\":\"%s\"}", meeting1Id),
+          VerificationTimes.once());
     }
 
     @Test
     @DisplayName("Start a meeting that is already started")
-    void startMeeting_testIgnoreVideoServerMeetingWhichIsAlreadyActive() throws Exception {
+    void startMeeting_testIgnoreMeetingWhichIsAlreadyActive() throws Exception {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
@@ -306,6 +292,7 @@ class MeetingApiIT {
       UUID meeting1Id =
           meetingTestUtils.generateAndSaveMeeting(
               room1Id,
+              MeetingType.PERMANENT,
               List.of(
                   ParticipantBuilder.create(user1Id, user1Queue)
                       .audioStreamOn(true)
@@ -315,14 +302,8 @@ class MeetingApiIT {
                       .videoStreamOn(true),
                   ParticipantBuilder.create(user3Id, user3Queue)
                       .audioStreamOn(false)
-                      .videoStreamOn(false)));
-      meetingTestUtils.insertVideoServerMeeting(
-          meeting1Id.toString(),
-          "connectionId",
-          "audioHandleId",
-          "videoHandleId",
-          "audioRoomId",
-          "videoRoomId");
+                      .videoStreamOn(false)),
+              true);
 
       MockHttpResponse response = dispatcher.post(url(meeting1Id), user1Token);
 
@@ -331,6 +312,7 @@ class MeetingApiIT {
           objectMapper.readValue(response.getContentAsString(), new TypeReference<>() {});
       assertEquals(meeting1Id, meeting.getId());
       assertEquals(true, meeting.isActive());
+      verifyNoRoomService(VideoServerMockServer.CREATE_ROOM);
     }
   }
 
@@ -370,43 +352,6 @@ class MeetingApiIT {
                       .audioStreamOn(false)
                       .videoStreamOn(false)),
               true);
-      meetingTestUtils.insertVideoServerMeeting(
-          meeting1Id.toString(),
-          "connectionId",
-          "audioHandleId",
-          "videoHandleId",
-          "audioRoomId",
-          "videoRoomId");
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/videoHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"destroy\",\"room\":\"videoRoomId\",\"permanent\":false},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\",\"plugindata\":{\"data\":{\"videoroom\":\"destroyed\"}}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/audioHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"destroy\",\"room\":\"audioRoomId\",\"permanent\":false},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\",\"plugindata\":{\"data\":{\"audiobridge\":\"destroyed\"}}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/audioHandleId",
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/videoHandleId",
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId",
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
       MockHttpResponse response = dispatcher.post(url(meeting1Id), user1Token);
       assertEquals(200, response.getStatus());
       MeetingDto meeting =
@@ -414,6 +359,84 @@ class MeetingApiIT {
       assertEquals(meeting1Id, meeting.getId());
       assertEquals(false, meeting.isActive());
       assertEquals(0, meeting.getParticipants().size());
+      verifyRoomService(
+          VideoServerMockServer.DELETE_ROOM,
+          String.format("{\"room\":\"%s\"}", meeting1Id),
+          VerificationTimes.once());
+    }
+
+    @Test
+    @DisplayName("Stop a meeting whose videoserver room is already gone")
+    void stopMeeting_testOkRoomAlreadyDeleted() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create()
+              .id(room1Id.toString())
+              .type(RoomTypeDto.GROUP)
+              .name("room1")
+              .description("Room one"),
+          List.of(RoomMemberField.create().id(user1Id).owner(true)));
+      UUID meeting1Id =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              MeetingType.PERMANENT,
+              List.of(ParticipantBuilder.create(user1Id, user1Queue)),
+              true);
+      videoServerMockServer.mockRoomServiceError(
+          VideoServerMockServer.DELETE_ROOM, 404, "not_found");
+
+      MockHttpResponse response = dispatcher.post(url(meeting1Id), user1Token);
+
+      assertEquals(200, response.getStatus());
+      assertFalse(meetingTestUtils.getMeetingById(meeting1Id).orElseThrow().getActive());
+    }
+
+    @Test
+    @DisplayName("Stop a meeting while the videoserver is unreachable")
+    void stopMeeting_testOkVideoServerUnreachable() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create()
+              .id(room1Id.toString())
+              .type(RoomTypeDto.GROUP)
+              .name("room1")
+              .description("Room one"),
+          List.of(RoomMemberField.create().id(user1Id).owner(true)));
+      UUID meeting1Id =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              MeetingType.PERMANENT,
+              List.of(ParticipantBuilder.create(user1Id, user1Queue)),
+              true);
+      videoServerMockServer.mockRoomServiceError(
+          VideoServerMockServer.DELETE_ROOM, 503, "unavailable");
+
+      MockHttpResponse response = dispatcher.post(url(meeting1Id), user1Token);
+
+      assertEquals(200, response.getStatus());
+      assertFalse(meetingTestUtils.getMeetingById(meeting1Id).orElseThrow().getActive());
+    }
+
+    @Test
+    @DisplayName("If the videoserver rejects the room deletion, it returns a status code 424")
+    void stopMeeting_testErrorVideoServerRejection() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create()
+              .id(room1Id.toString())
+              .type(RoomTypeDto.GROUP)
+              .name("room1")
+              .description("Room one"),
+          List.of(RoomMemberField.create().id(user1Id).owner(true)));
+      UUID meeting1Id =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              MeetingType.PERMANENT,
+              List.of(ParticipantBuilder.create(user1Id, user1Queue)),
+              true);
+      videoServerMockServer.mockRoomServiceError(
+          VideoServerMockServer.DELETE_ROOM, 500, "internal");
+
+      MockHttpResponse response = dispatcher.post(url(meeting1Id), user1Token);
+
+      assertEquals(424, response.getStatus());
     }
   }
 
@@ -792,43 +815,6 @@ class MeetingApiIT {
                       .audioStreamOn(false)
                       .videoStreamOn(false)));
 
-      meetingTestUtils.insertVideoServerMeeting(
-          meetingId.toString(),
-          "connection1Id",
-          "audioHandle1Id",
-          "videoHandle1Id",
-          "audioRoom1Id",
-          "videoRoom1Id");
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection1Id/videoHandle1Id",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"destroy\",\"room\":\"videoRoom1Id\",\"permanent\":false},\"apisecret\":\"secret\"}",
-          "{\"plugindata\":{\"data\":{\"videoroom\":\"destroyed\"}}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection1Id/audioHandle1Id",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"destroy\",\"room\":\"audioRoom1Id\",\"permanent\":false},\"apisecret\":\"secret\"}",
-          "{\"plugindata\":{\"data\":{\"audiobridge\":\"destroyed\"}}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection1Id/audioHandle1Id",
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection1Id/videoHandle1Id",
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection1Id",
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
 
       MockHttpResponse response = dispatcher.delete(url(meetingId), user1Token);
 
@@ -836,6 +822,10 @@ class MeetingApiIT {
       assertEquals(0, response.getOutput().length);
       assertTrue(meetingTestUtils.getMeetingById(meetingId).isEmpty());
       assertEquals(0, participantRepository.getByMeetingId(meetingId.toString()).size());
+      verifyRoomService(
+          VideoServerMockServer.DELETE_ROOM,
+          String.format("{\"room\":\"%s\"}", meetingId),
+          VerificationTimes.once());
     }
 
     @Test
@@ -920,54 +910,15 @@ class MeetingApiIT {
       UUID meetingId =
           meetingTestUtils.generateAndSaveMeeting(
               room1Id,
+              MeetingType.PERMANENT,
               List.of(
                   ParticipantBuilder.create(user2Id, user2Queue)
                       .audioStreamOn(false)
                       .videoStreamOn(true),
                   ParticipantBuilder.create(user3Id, user3Queue)
                       .audioStreamOn(false)
-                      .videoStreamOn(false)));
-      meetingTestUtils.insertVideoServerMeeting(
-          meetingId.toString(),
-          "connectionId",
-          "audioHandleId",
-          "videoHandleId",
-          "audioRoomId",
-          "videoRoomId");
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus",
-          "{\"janus\":\"create\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\", \"data\":{\"id\":\"connectionId_user1session1\"}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId_user1session1",
-          "{\"janus\":\"attach\",\"transaction\":\"${json-unit.ignore-element}\",\"plugin\":\"janus.plugin.audiobridge\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\", \"data\":{\"id\":\"handleId_user1session1\"}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId_user1session1",
-          "{\"janus\":\"attach\",\"transaction\":\"${json-unit.ignore-element}\",\"plugin\":\"janus.plugin.videoroom\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\", \"data\":{\"id\":\"handleId_user1session1\"}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId_user1session1/handleId_user1session1",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"join\",\"ptype\":\"publisher\",\"room\":\"videoRoomId\",\"id\":\""
-              + user1Id
-              + "/video\"},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"ack\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId_user1session1/handleId_user1session1",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"join\",\"ptype\":\"publisher\",\"room\":\"videoRoomId\",\"id\":\""
-              + user1Id
-              + "/screen\"},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"ack\", \"data\":{\"id\":\"screenHandleId_user1session1\"}}",
-          true);
+                      .videoStreamOn(false)),
+              true);
 
       MockHttpResponse response =
           dispatcher.post(
@@ -1015,6 +966,7 @@ class MeetingApiIT {
       UUID meetingId =
           meetingTestUtils.generateAndSaveMeeting(
               room1Id,
+              MeetingType.PERMANENT,
               List.of(
                   ParticipantBuilder.create(user1Id, user2Queue)
                       .audioStreamOn(true)
@@ -1024,86 +976,8 @@ class MeetingApiIT {
                       .videoStreamOn(true),
                   ParticipantBuilder.create(user3Id, user3Queue)
                       .audioStreamOn(false)
-                      .videoStreamOn(false)));
-      meetingTestUtils.insertVideoServerSession(
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId"),
-          user1Id.toString(),
-          user1Queue,
-          "connection_" + user1Queue,
-          "audioHandleId_" + user1Queue,
-          "videoOutHandleId_" + user1Queue,
-          "videoInHandleId_" + user1Queue,
-          "screenHandleId_" + user1Queue);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/audioHandleId_" + user1Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/videoInHandleId_" + user1Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/videoOutHandleId_" + user1Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/screenHandleId_" + user1Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue,
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus",
-          "{\"janus\":\"create\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\", \"data\":{\"id\":\"connectionId_user1session1\"}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId_user1session1",
-          "{\"janus\":\"attach\",\"transaction\":\"${json-unit.ignore-element}\",\"plugin\":\"janus.plugin.audiobridge\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\", \"data\":{\"id\":\"handleId_user1session1\"}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId_user1session1",
-          "{\"janus\":\"attach\",\"transaction\":\"${json-unit.ignore-element}\",\"plugin\":\"janus.plugin.videoroom\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\", \"data\":{\"id\":\"handleId_user1session1\"}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId_user1session1/handleId_user1session1",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"join\",\"ptype\":\"publisher\",\"room\":\"videoRoomId\",\"id\":\""
-              + user1Id
-              + "/video\"},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"ack\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId_user1session1/handleId_user1session1",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"join\",\"ptype\":\"publisher\",\"room\":\"videoRoomId\",\"id\":\""
-              + user1Id
-              + "/screen\"},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"ack\", \"data\":{\"id\":\"screenHandleId_user1session1\"}}",
-          true);
+                      .videoStreamOn(false)),
+              true);
 
       MockHttpResponse response =
           dispatcher.post(
@@ -1131,6 +1005,41 @@ class MeetingApiIT {
               .orElseThrow();
       assertFalse(newParticipant.hasAudioStreamOn());
       assertFalse(newParticipant.hasVideoStreamOn());
+      verifyRemoveParticipant(meetingId, user1Id);
+    }
+
+    @Test
+    @DisplayName(
+        "Given a meeting identifier, if the meeting is not active then it returns a status code"
+            + " 424")
+    void joinMeeting_testErrorMeetingNotActive() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create()
+              .id(room1Id.toString())
+              .type(RoomTypeDto.GROUP)
+              .name("name")
+              .description("description"),
+          List.of(
+              RoomMemberField.create().id(user1Id).owner(true),
+              RoomMemberField.create().id(user2Id)));
+      UUID meetingId =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              MeetingType.PERMANENT,
+              List.of(ParticipantBuilder.create(user2Id, user2Queue)),
+              false);
+
+      MockHttpResponse response =
+          dispatcher.post(
+              url(meetingId),
+              objectMapper.writeValueAsString(
+                  JoinSettingsDto.create().audioStreamEnabled(true).videoStreamEnabled(false)),
+              Map.of("queue-id", user1Queue),
+              user1Token);
+
+      assertEquals(424, response.getStatus());
+      assertTrue(
+          meetingTestUtils.getParticipant(meetingId, user1Id.toString()).isEmpty());
     }
 
     @Test
@@ -1227,47 +1136,6 @@ class MeetingApiIT {
       UUID meetingId =
           meetingTestUtils.generateAndSaveMeeting(
               room1Id, MeetingType.SCHEDULED, Collections.emptyList(), true);
-      meetingTestUtils.insertVideoServerMeeting(
-          meetingId.toString(),
-          "connectionId",
-          "audioHandleId",
-          "videoHandleId",
-          "audioRoomId",
-          "videoRoomId");
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus",
-          "{\"janus\":\"create\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\", \"data\":{\"id\":\"connectionId_user1session1\"}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId_user1session1",
-          "{\"janus\":\"attach\",\"transaction\":\"${json-unit.ignore-element}\",\"plugin\":\"janus.plugin.audiobridge\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\", \"data\":{\"id\":\"handleId_user1session1\"}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId_user1session1",
-          "{\"janus\":\"attach\",\"transaction\":\"${json-unit.ignore-element}\",\"plugin\":\"janus.plugin.videoroom\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\", \"data\":{\"id\":\"handleId_user1session1\"}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId_user1session1/handleId_user1session1",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"join\",\"ptype\":\"publisher\",\"room\":\"videoRoomId\",\"id\":\""
-              + user1Id
-              + "/video\"},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"ack\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId_user1session1/handleId_user1session1",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"join\",\"ptype\":\"publisher\",\"room\":\"videoRoomId\",\"id\":\""
-              + user1Id
-              + "/screen\"},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"ack\", \"data\":{\"id\":\"screenHandleId_user1session1\"}}",
-          true);
 
       MockHttpResponse response =
           dispatcher.post(
@@ -1332,51 +1200,6 @@ class MeetingApiIT {
                   ParticipantBuilder.create(user3Id, user3Queue)
                       .audioStreamOn(false)
                       .videoStreamOn(false)));
-      meetingTestUtils.insertVideoServerSession(
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId"),
-          user2Id.toString(),
-          user2Queue,
-          "connection_" + user2Queue,
-          "audioHandleId_" + user2Queue,
-          "videoOutHandleId_" + user2Queue,
-          "videoInHandleId_" + user2Queue,
-          "screenHandleId_" + user2Queue);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/audioHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/videoInHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/videoOutHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/screenHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue,
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
 
       MockHttpResponse response =
           dispatcher.post(
@@ -1393,6 +1216,7 @@ class MeetingApiIT {
                           && user2Queue.equals(participant.getQueueId()))
               .findAny()
               .isEmpty());
+      verifyRemoveParticipant(meetingId, user2Id);
     }
 
     @Test
@@ -1421,81 +1245,6 @@ class MeetingApiIT {
                       .videoStreamOn(true)),
               true);
       integrationTestUtils.updateRoom(room.meetingId(meetingId.toString()));
-      meetingTestUtils.insertVideoServerSession(
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId"),
-          user1Id.toString(),
-          user1Queue,
-          "connection_" + user1Queue,
-          "audioHandleId_" + user1Queue,
-          "videoOutHandleId_" + user1Queue,
-          "videoInHandleId_" + user1Queue,
-          "screenHandleId_" + user1Queue);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/audioHandleId_" + user1Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/videoInHandleId_" + user1Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/videoOutHandleId_" + user1Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/screenHandleId_" + user1Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue,
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/videoHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"destroy\",\"room\":\"videoRoomId\",\"permanent\":false},\"apisecret\":\"secret\"}",
-          "{\"plugindata\":{\"data\":{\"videoroom\":\"destroyed\"}}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/audioHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"destroy\",\"room\":\"audioRoomId\",\"permanent\":false},\"apisecret\":\"secret\"}",
-          "{\"plugindata\":{\"data\":{\"audiobridge\":\"destroyed\"}}}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/audioHandleId",
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/videoHandleId",
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId",
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
 
       MockHttpResponse response =
           dispatcher.post(
@@ -1535,51 +1284,6 @@ class MeetingApiIT {
                   ParticipantBuilder.create(user3Id, user3Queue)
                       .audioStreamOn(false)
                       .videoStreamOn(false)));
-      meetingTestUtils.insertVideoServerSession(
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId"),
-          user1Id.toString(),
-          user1Queue,
-          "connection_" + user1Queue,
-          "audioHandleId_" + user1Queue,
-          "videoOutHandleId_" + user1Queue,
-          "videoInHandleId_" + user1Queue,
-          "screenHandleId_" + user1Queue);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/audioHandleId_" + user1Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/videoInHandleId_" + user1Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/videoOutHandleId_" + user1Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/screenHandleId_" + user1Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue,
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
 
       MockHttpResponse response =
           dispatcher.post(
@@ -1629,51 +1333,6 @@ class MeetingApiIT {
                   ParticipantBuilder.create(user3Id, user3Queue)
                       .audioStreamOn(false)
                       .videoStreamOn(false)));
-      meetingTestUtils.insertVideoServerSession(
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId"),
-          user2Id.toString(),
-          user2Queue,
-          "connection_" + user2Queue,
-          "audioHandleId_" + user2Queue,
-          "videoOutHandleId_" + user2Queue,
-          "videoInHandleId_" + user2Queue,
-          "screenHandleId_" + user2Queue);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/audioHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/videoInHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/videoOutHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue + "/screenHandleId_" + user2Queue,
-          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue,
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
 
       MockHttpResponse response =
           dispatcher.post(
@@ -1803,43 +1462,6 @@ class MeetingApiIT {
                   .videoStreamOn(false)));
     }
 
-    private void mockVideoServerDestroyUser2(UUID meetingId) {
-      meetingTestUtils.insertVideoServerSession(
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId"),
-          user2Id.toString(),
-          user2Queue,
-          "connection_" + user2Queue,
-          "audioHandleId_" + user2Queue,
-          "videoOutHandleId_" + user2Queue,
-          "videoInHandleId_" + user2Queue,
-          "screenHandleId_" + user2Queue);
-      List.of(
-              "/audioHandleId_" + user2Queue,
-              "/videoInHandleId_" + user2Queue,
-              "/videoOutHandleId_" + user2Queue,
-              "/screenHandleId_" + user2Queue)
-          .forEach(
-              handle ->
-                  videoServerMockServer.mockRequestedResponse(
-                      "POST",
-                      "/janus/connection_" + user2Queue + handle,
-                      "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-                      "{\"janus\":\"success\"}",
-                      true));
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user2Queue,
-          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
-          "{\"janus\":\"success\"}",
-          true);
-    }
-
     private boolean isUser2Participant(UUID meetingId) {
       return meetingTestUtils.getMeetingById(meetingId).orElseThrow().getParticipants().stream()
           .anyMatch(participant -> user2Id.toString().equals(participant.getUserId()));
@@ -1849,7 +1471,6 @@ class MeetingApiIT {
     @DisplayName("Given a meeting and a participant, the moderator correctly kicks the participant")
     void kickMeetingParticipant_testOk() throws Exception {
       UUID meetingId = generateMeeting(false);
-      mockVideoServerDestroyUser2(meetingId);
 
       MockHttpResponse response =
           dispatcher.post(
@@ -1858,13 +1479,13 @@ class MeetingApiIT {
       assertEquals(204, response.getStatus());
       assertEquals(0, response.getOutput().length);
       assertFalse(isUser2Participant(meetingId));
+      verifyRemoveParticipant(meetingId, user2Id);
     }
 
     @Test
     @DisplayName("Given a meeting and a moderator participant, a moderator correctly kicks it")
     void kickMeetingParticipant_testOkKickModerator() throws Exception {
       UUID meetingId = generateMeeting(true);
-      mockVideoServerDestroyUser2(meetingId);
 
       MockHttpResponse response =
           dispatcher.post(
@@ -2045,33 +1666,12 @@ class MeetingApiIT {
                   ParticipantBuilder.create(user1Id, user1Queue)
                       .audioStreamOn(true)
                       .videoStreamOn(false)));
-      meetingTestUtils.insertVideoServerSession(
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId"),
-          user1Id.toString(),
-          user1Queue,
-          "connection_" + user1Queue,
-          "audioHandleId_" + user1Queue,
-          "videoOutHandleId_" + user1Queue,
-          "videoInHandleId_" + user1Queue,
-          "screenHandleId_" + user1Queue);
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/videoOutHandleId_" + user1Queue,
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"publish\"},\"apisecret\":\"secret\",\"jsep\":{\"type\":\"OFFER\",\"sdp\":\"sdp\"}}",
-          "{\"janus\":\"ack\"}",
-          true);
 
       MockHttpResponse response =
           dispatcher.put(
               url(meetingId),
               objectMapper.writeValueAsString(
-                  MediaStreamSettingsDto.create().type(TypeEnum.VIDEO).enabled(true).sdp("sdp")),
+                  MediaStreamSettingsDto.create().type(TypeEnum.VIDEO).enabled(true)),
               Map.of("queue-id", user1Queue),
               user1Token);
 
@@ -2107,7 +1707,7 @@ class MeetingApiIT {
           dispatcher.put(
               url(meetingId),
               objectMapper.writeValueAsString(
-                  MediaStreamSettingsDto.create().type(TypeEnum.VIDEO).enabled(true).sdp("sdp")),
+                  MediaStreamSettingsDto.create().type(TypeEnum.VIDEO).enabled(true)),
               Map.of("queue-id", user1Queue),
               user1Token);
 
@@ -2143,7 +1743,7 @@ class MeetingApiIT {
           dispatcher.put(
               url(meetingId),
               objectMapper.writeValueAsString(
-                  MediaStreamSettingsDto.create().type(TypeEnum.VIDEO).enabled(true).sdp("sdp")),
+                  MediaStreamSettingsDto.create().type(TypeEnum.VIDEO).enabled(true)),
               Map.of("queue-id", user1Queue),
               user1Token);
 
@@ -2158,7 +1758,7 @@ class MeetingApiIT {
           dispatcher.put(
               url(UUID.randomUUID()),
               objectMapper.writeValueAsString(
-                  MediaStreamSettingsDto.create().type(TypeEnum.VIDEO).enabled(true).sdp("sdp")),
+                  MediaStreamSettingsDto.create().type(TypeEnum.VIDEO).enabled(true)),
               Map.of("queue-id", user1Queue),
               user1Token);
       assertEquals(404, response.getStatus());
@@ -2166,18 +1766,37 @@ class MeetingApiIT {
     }
 
     @Test
-    @DisplayName("If sdp is not present then it returns a status code 400")
-    void enableVideoStream_testErrorSdpNotPresent() throws Exception {
+    @DisplayName("If sdp is not present then it enables the stream and returns a status code 204")
+    void enableVideoStream_testOkSdpNotPresent() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create()
+              .id(room1Id.toString())
+              .type(RoomTypeDto.GROUP)
+              .name("name")
+              .description("description"),
+          List.of(RoomMemberField.create().id(user1Id).owner(true)));
+      UUID meetingId =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              List.of(
+                  ParticipantBuilder.create(user1Id, user1Queue)
+                      .audioStreamOn(true)
+                      .videoStreamOn(false)
+                      .screenStreamOn(false)));
+
       MockHttpResponse response =
           dispatcher.put(
-              url(UUID.randomUUID()),
+              url(meetingId),
               objectMapper.writeValueAsString(
                   MediaStreamSettingsDto.create().type(TypeEnum.VIDEO).enabled(true)),
               Map.of("queue-id", user1Queue),
               user1Token);
 
-      assertEquals(400, response.getStatus());
+      assertEquals(204, response.getStatus());
       assertEquals(0, response.getOutput().length);
+      Participant participant =
+          meetingTestUtils.getParticipant(meetingId, user1Id.toString()).orElseThrow();
+      assertTrue(participant.hasVideoStreamOn());
     }
 
     @Test
@@ -2187,7 +1806,7 @@ class MeetingApiIT {
           dispatcher.put(
               url(UUID.randomUUID()),
               objectMapper.writeValueAsString(
-                  MediaStreamSettingsDto.create().type(TypeEnum.VIDEO).enabled(true).sdp("sdp")),
+                  MediaStreamSettingsDto.create().type(TypeEnum.VIDEO).enabled(true)),
               Map.of(),
               null);
 
@@ -2222,24 +1841,6 @@ class MeetingApiIT {
                   ParticipantBuilder.create(user1Id, user1Queue)
                       .audioStreamOn(true)
                       .videoStreamOn(true)));
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meetingTestUtils.insertVideoServerMeeting(
-                      meetingId.toString(),
-                      "connectionId",
-                      "audioHandleId",
-                      "videoHandleId",
-                      "audioRoomId",
-                      "videoRoomId"),
-                  user1Id.toString(),
-                  user1Queue,
-                  "connection_" + user1Queue,
-                  null,
-                  null,
-                  null,
-                  null)
-              .videoOutStreamOn(true));
 
       MockHttpResponse response =
           dispatcher.put(
@@ -2349,32 +1950,6 @@ class MeetingApiIT {
                   ParticipantBuilder.create(user1Id, user1Queue)
                       .audioStreamOn(false)
                       .videoStreamOn(true)));
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meetingTestUtils.insertVideoServerMeeting(
-                      meetingId.toString(),
-                      "connectionId",
-                      "audioHandleId",
-                      "videoHandleId",
-                      "audioRoomId",
-                      "videoRoomId"),
-                  user1Id.toString(),
-                  user1Queue,
-                  "connection_" + user1Queue,
-                  null,
-                  null,
-                  null,
-                  null)
-              .audioStreamOn(false));
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/audioHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"unmute\",\"room\":\"audioRoomId\",\"id\":\""
-              + user1Id
-              + "\"},\"apisecret\":\"secret\"}",
-          "{\"plugindata\":{\"data\":{\"audiobridge\":\"success\"}}}",
-          true);
 
       MockHttpResponse response =
           dispatcher.put(
@@ -2510,32 +2085,6 @@ class MeetingApiIT {
                   ParticipantBuilder.create(user1Id, user1Queue)
                       .audioStreamOn(true)
                       .videoStreamOn(true)));
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meetingTestUtils.insertVideoServerMeeting(
-                      meetingId.toString(),
-                      "connectionId",
-                      "audioHandleId",
-                      "videoHandleId",
-                      "audioRoomId",
-                      "videoRoomId"),
-                  user1Id.toString(),
-                  user1Queue,
-                  "connection_" + user1Queue,
-                  null,
-                  null,
-                  null,
-                  null)
-              .audioStreamOn(true));
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/audioHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"mute\",\"room\":\"audioRoomId\",\"id\":\""
-              + user1Id
-              + "\"},\"apisecret\":\"secret\"}",
-          "{\"plugindata\":{\"data\":{\"audiobridge\":\"success\"}}}",
-          true);
 
       MockHttpResponse response =
           dispatcher.put(
@@ -2549,6 +2098,8 @@ class MeetingApiIT {
       Participant participant =
           meetingTestUtils.getParticipant(meetingId, user1Id.toString()).orElseThrow();
       assertFalse(participant.hasAudioStreamOn());
+      verifyNoRoomService(VideoServerMockServer.GET_PARTICIPANT);
+      verifyNoRoomService(VideoServerMockServer.MUTE_PUBLISHED_TRACK);
     }
 
     @Test
@@ -2608,46 +2159,7 @@ class MeetingApiIT {
                   ParticipantBuilder.create(user2Id, user2Queue)
                       .audioStreamOn(true)
                       .videoStreamOn(false)));
-      VideoServerMeeting meeting =
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId");
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meeting,
-                  user1Id.toString(),
-                  user1Queue,
-                  "connection_" + user1Queue,
-                  "audioHandleId_" + user1Queue,
-                  "videoOutHandleId_" + user1Queue,
-                  "videoInHandleId_" + user1Queue,
-                  "screenHandleId_" + user1Queue)
-              .audioStreamOn(true));
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meeting,
-                  user2Id.toString(),
-                  user2Queue,
-                  "connection_" + user2Queue,
-                  null,
-                  null,
-                  null,
-                  null)
-              .audioStreamOn(true));
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connectionId/audioHandleId",
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"mute\",\"room\":\"audioRoomId\",\"id\":\""
-              + user2Id
-              + "\"},\"apisecret\":\"secret\"}",
-          "{\"plugindata\":{\"data\":{\"audiobridge\":\"success\"}}}",
-          true);
+      videoServerMockServer.mockParticipantMicrophone(user2Id.toString(), "TR_mic", false);
 
       MockHttpResponse response =
           dispatcher.put(
@@ -2663,6 +2175,109 @@ class MeetingApiIT {
       Participant participant =
           meetingTestUtils.getParticipant(meetingId, user2Id.toString()).orElseThrow();
       assertFalse(participant.hasAudioStreamOn());
+      verifyRoomService(
+          VideoServerMockServer.GET_PARTICIPANT,
+          String.format("{\"room\":\"%s\",\"identity\":\"%s\"}", meetingId, user2Id),
+          VerificationTimes.once());
+      verifyRoomService(
+          VideoServerMockServer.MUTE_PUBLISHED_TRACK,
+          String.format(
+              "{\"room\":\"%s\",\"identity\":\"%s\",\"track_sid\":\"TR_mic\",\"muted\":true}",
+              meetingId, user2Id),
+          VerificationTimes.once());
+    }
+
+    @Test
+    @DisplayName(
+        "If the moderated user has no unmuted microphone track, it updates the flag without muting"
+            + " any track")
+    void disableAudioStream_testOkModeratedUserMicrophoneAlreadyMuted() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create()
+              .id(room1Id.toString())
+              .type(RoomTypeDto.GROUP)
+              .name("name")
+              .description("description"),
+          List.of(
+              RoomMemberField.create().id(user1Id).owner(true),
+              RoomMemberField.create().id(user2Id)));
+      UUID meetingId =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              List.of(
+                  ParticipantBuilder.create(user1Id, user1Queue)
+                      .audioStreamOn(true)
+                      .videoStreamOn(true),
+                  ParticipantBuilder.create(user2Id, user2Queue)
+                      .audioStreamOn(true)
+                      .videoStreamOn(false)));
+      videoServerMockServer.mockParticipantMicrophone(user2Id.toString(), "TR_mic", true);
+
+      MockHttpResponse response =
+          dispatcher.put(
+              url(meetingId),
+              objectMapper.writeValueAsString(
+                  AudioStreamSettingsDto.create()
+                      .enabled(false)
+                      .userToModerate(user2Id.toString())),
+              Map.of("queue-id", user1Queue),
+              user1Token);
+
+      assertEquals(204, response.getStatus());
+      assertFalse(
+          meetingTestUtils
+              .getParticipant(meetingId, user2Id.toString())
+              .orElseThrow()
+              .hasAudioStreamOn());
+      verifyRoomService(
+          VideoServerMockServer.GET_PARTICIPANT,
+          String.format("{\"room\":\"%s\",\"identity\":\"%s\"}", meetingId, user2Id),
+          VerificationTimes.once());
+      verifyNoRoomService(VideoServerMockServer.MUTE_PUBLISHED_TRACK);
+    }
+
+    @Test
+    @DisplayName(
+        "If the moderated user is not in the videoserver room, it updates the flag without muting"
+            + " any track")
+    void disableAudioStream_testOkModeratedUserNotInVideoServerRoom() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create()
+              .id(room1Id.toString())
+              .type(RoomTypeDto.GROUP)
+              .name("name")
+              .description("description"),
+          List.of(
+              RoomMemberField.create().id(user1Id).owner(true),
+              RoomMemberField.create().id(user2Id)));
+      UUID meetingId =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              List.of(
+                  ParticipantBuilder.create(user1Id, user1Queue)
+                      .audioStreamOn(true)
+                      .videoStreamOn(true),
+                  ParticipantBuilder.create(user2Id, user2Queue)
+                      .audioStreamOn(true)
+                      .videoStreamOn(false)));
+
+      MockHttpResponse response =
+          dispatcher.put(
+              url(meetingId),
+              objectMapper.writeValueAsString(
+                  AudioStreamSettingsDto.create()
+                      .enabled(false)
+                      .userToModerate(user2Id.toString())),
+              Map.of("queue-id", user1Queue),
+              user1Token);
+
+      assertEquals(204, response.getStatus());
+      assertFalse(
+          meetingTestUtils
+              .getParticipant(meetingId, user2Id.toString())
+              .orElseThrow()
+              .hasAudioStreamOn());
+      verifyNoRoomService(VideoServerMockServer.MUTE_PUBLISHED_TRACK);
     }
 
     @Test
@@ -2689,6 +2304,7 @@ class MeetingApiIT {
                   ParticipantBuilder.create(user2Id, user2Queue)
                       .audioStreamOn(false)
                       .videoStreamOn(false)));
+      videoServerMockServer.mockParticipantMicrophone(user2Id.toString(), "TR_mic", false);
 
       MockHttpResponse response =
           dispatcher.put(
@@ -2705,6 +2321,10 @@ class MeetingApiIT {
       Participant participant =
           meetingTestUtils.getParticipant(meetingId, user2Id.toString()).orElseThrow();
       assertFalse(participant.hasAudioStreamOn());
+      verifyRoomService(
+          VideoServerMockServer.MUTE_PUBLISHED_TRACK,
+          "{\"track_sid\":\"TR_mic\",\"muted\":true}",
+          VerificationTimes.once());
     }
 
     @Test
@@ -2832,36 +2452,12 @@ class MeetingApiIT {
                   ParticipantBuilder.create(user1Id, user1Queue)
                       .audioStreamOn(true)
                       .screenStreamOn(false)));
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meetingTestUtils.insertVideoServerMeeting(
-                      meetingId.toString(),
-                      "connectionId",
-                      "audioHandleId",
-                      "videoHandleId",
-                      "audioRoomId",
-                      "videoRoomId"),
-                  user1Id.toString(),
-                  user1Queue,
-                  "connection_" + user1Queue,
-                  "audioHandleId_" + user1Queue,
-                  "videoOutHandleId_" + user1Queue,
-                  "videoInHandleId_" + user1Queue,
-                  "screenHandleId_" + user1Queue)
-              .screenStreamOn(false));
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/screenHandleId_" + user1Queue,
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"publish\"},\"apisecret\":\"secret\",\"jsep\":{\"type\":\"OFFER\",\"sdp\":\"sdp\"}}",
-          "{\"janus\":\"ack\"}",
-          true);
 
       MockHttpResponse response =
           dispatcher.put(
               url(meetingId),
               objectMapper.writeValueAsString(
-                  MediaStreamSettingsDto.create().type(TypeEnum.SCREEN).enabled(true).sdp("sdp")),
+                  MediaStreamSettingsDto.create().type(TypeEnum.SCREEN).enabled(true)),
               Map.of("queue-id", user1Queue),
               user1Token);
 
@@ -2897,7 +2493,7 @@ class MeetingApiIT {
           dispatcher.put(
               url(meetingId),
               objectMapper.writeValueAsString(
-                  MediaStreamSettingsDto.create().type(TypeEnum.SCREEN).enabled(true).sdp("sdp")),
+                  MediaStreamSettingsDto.create().type(TypeEnum.SCREEN).enabled(true)),
               Map.of("queue-id", user1Queue),
               user1Token);
 
@@ -2933,7 +2529,7 @@ class MeetingApiIT {
           dispatcher.put(
               url(meetingId),
               objectMapper.writeValueAsString(
-                  MediaStreamSettingsDto.create().type(TypeEnum.SCREEN).enabled(true).sdp("sdp")),
+                  MediaStreamSettingsDto.create().type(TypeEnum.SCREEN).enabled(true)),
               Map.of("queue-id", user1Queue),
               user1Token);
 
@@ -2948,7 +2544,7 @@ class MeetingApiIT {
           dispatcher.put(
               url(UUID.randomUUID()),
               objectMapper.writeValueAsString(
-                  MediaStreamSettingsDto.create().type(TypeEnum.SCREEN).enabled(true).sdp("sdp")),
+                  MediaStreamSettingsDto.create().type(TypeEnum.SCREEN).enabled(true)),
               Map.of("queue-id", user1Queue),
               user1Token);
       assertEquals(404, response.getStatus());
@@ -2956,18 +2552,37 @@ class MeetingApiIT {
     }
 
     @Test
-    @DisplayName("If sdp is not present then it returns a status code 400")
-    void enableScreenStream_testErrorSdpNotPresent() throws Exception {
+    @DisplayName("If sdp is not present then it enables the stream and returns a status code 204")
+    void enableScreenStream_testOkSdpNotPresent() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create()
+              .id(room1Id.toString())
+              .type(RoomTypeDto.GROUP)
+              .name("name")
+              .description("description"),
+          List.of(RoomMemberField.create().id(user1Id).owner(true)));
+      UUID meetingId =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              List.of(
+                  ParticipantBuilder.create(user1Id, user1Queue)
+                      .audioStreamOn(true)
+                      .videoStreamOn(false)
+                      .screenStreamOn(false)));
+
       MockHttpResponse response =
           dispatcher.put(
-              url(UUID.randomUUID()),
+              url(meetingId),
               objectMapper.writeValueAsString(
                   MediaStreamSettingsDto.create().type(TypeEnum.SCREEN).enabled(true)),
               Map.of("queue-id", user1Queue),
               user1Token);
 
-      assertEquals(400, response.getStatus());
+      assertEquals(204, response.getStatus());
       assertEquals(0, response.getOutput().length);
+      Participant participant =
+          meetingTestUtils.getParticipant(meetingId, user1Id.toString()).orElseThrow();
+      assertTrue(participant.hasScreenStreamOn());
     }
 
     @Test
@@ -2977,7 +2592,7 @@ class MeetingApiIT {
           dispatcher.put(
               url(UUID.randomUUID()),
               objectMapper.writeValueAsString(
-                  MediaStreamSettingsDto.create().type(TypeEnum.SCREEN).enabled(true).sdp("sdp")),
+                  MediaStreamSettingsDto.create().type(TypeEnum.SCREEN).enabled(true)),
               Map.of(),
               null);
 
@@ -3012,24 +2627,6 @@ class MeetingApiIT {
                   ParticipantBuilder.create(user1Id, user1Queue)
                       .audioStreamOn(true)
                       .screenStreamOn(true)));
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meetingTestUtils.insertVideoServerMeeting(
-                      meetingId.toString(),
-                      "connectionId",
-                      "audioHandleId",
-                      "videoHandleId",
-                      "audioRoomId",
-                      "videoRoomId"),
-                  user1Id.toString(),
-                  user1Queue,
-                  "connection_" + user1Queue,
-                  "audioHandleId_" + user1Queue,
-                  "videoOutHandleId_" + user1Queue,
-                  "videoInHandleId_" + user1Queue,
-                  "screenHandleId_" + user1Queue)
-              .screenStreamOn(true));
       MockHttpResponse response =
           dispatcher.put(
               url(meetingId),
@@ -3113,18 +2710,14 @@ class MeetingApiIT {
   }
 
   @Nested
-  @DisplayName("Update subscriptions media stream tests")
-  class UpdateSubscriptionsMediaStreamTests {
+  @DisplayName("Media connection tests")
+  class MediaConnectionTests {
 
     private String url(UUID meetingId) {
-      return String.format("/meetings/%s/media/subscribe", meetingId);
+      return String.format("/meetings/%s/media/connection", meetingId);
     }
 
-    @Test
-    @DisplayName(
-        "It updates subscriptions for media stream joining as subscriber for the current session"
-            + " and returns a status code 204")
-    void updateSubscriptionsMediaStream_testOkJoinAsSubscriber() throws Exception {
+    private UUID generateMeeting(boolean active, boolean user1IsParticipant) {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
@@ -3133,614 +2726,148 @@ class MeetingApiIT {
               .description("description"),
           List.of(
               RoomMemberField.create().id(user1Id).owner(true),
-              RoomMemberField.create().id(user2Id).owner(false)));
-      UUID meetingId =
-          meetingTestUtils.generateAndSaveMeeting(
-              room1Id,
-              List.of(
-                  ParticipantBuilder.create(user1Id, user1Queue)
-                      .audioStreamOn(true)
-                      .videoStreamOn(true),
-                  ParticipantBuilder.create(user2Id, user2Queue)
-                      .audioStreamOn(true)
-                      .videoStreamOn(true)));
-      VideoServerMeeting meeting =
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId");
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meeting,
-                  user1Id.toString(),
-                  user1Queue,
-                  "connection_" + user1Queue,
-                  "audioHandleId_" + user1Queue,
-                  "videoOutHandleId_" + user1Queue,
-                  "videoInHandleId_" + user1Queue,
-                  "screenHandleId_" + user1Queue)
-              .videoOutStreamOn(true));
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meeting,
-                  user2Id.toString(),
-                  user2Queue,
-                  "connection_" + user2Queue,
-                  "audioHandleId_" + user2Queue,
-                  "videoOutHandleId_" + user2Queue,
-                  "videoInHandleId_" + user2Queue,
-                  "screenHandleId_" + user2Queue)
-              .videoOutStreamOn(true));
+              RoomMemberField.create().id(user2Id)));
+      List<ParticipantBuilder> participants =
+          user1IsParticipant
+              ? List.of(
+                  ParticipantBuilder.create(user1Id, user1Queue),
+                  ParticipantBuilder.create(user2Id, user2Queue))
+              : List.of(ParticipantBuilder.create(user2Id, user2Queue));
+      return meetingTestUtils.generateAndSaveMeeting(
+          room1Id, MeetingType.PERMANENT, participants, active);
+    }
 
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/videoInHandleId_" + user1Queue,
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{"
-              + "\"request\":\"join\",\"ptype\":\"subscriber\",\"room\":\"videoRoomId\",\"streams\":[{"
-              + "\"feed\":\"82735f6d-4c6c-471e-99d9-4eef91b1ec45/video\"}]},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"ack\"}",
-          true);
+    private JsonNode tokenPayload(String token) throws Exception {
+      String[] segments = token.split("\\.");
+      assertEquals(3, segments.length);
+      return objectMapper.readTree(Base64.getUrlDecoder().decode(segments[1]));
+    }
 
-      MockHttpResponse response =
-          dispatcher.put(
-              url(meetingId),
-              objectMapper.writeValueAsString(
-                  SubscriptionUpdatesDto.create()
-                      .subscribe(
-                          List.of(
-                              MediaStreamDto.create()
-                                  .type(MediaStreamDto.TypeEnum.VIDEO)
-                                  .userId(user2Id.toString())))),
-              Map.of("queue-id", user1Queue),
-              user1Token);
-
-      assertEquals(204, response.getStatus());
-      assertEquals(0, response.getOutput().length);
+    private void verifyCreateRoom(UUID meetingId, VerificationTimes times) {
+      verifyRoomService(
+          VideoServerMockServer.CREATE_ROOM,
+          String.format("{\"name\":\"%s\"}", meetingId),
+          times);
     }
 
     @Test
     @DisplayName(
-        "It updates subscriptions for media stream for a participant that already joined as"
-            + " subscriber for the current session and returns a status code 204")
-    void updateSubscriptionsMediaStream_testOkAlreadyJoinedAsSubscriber() throws Exception {
-      integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("name")
-              .description("description"),
-          List.of(
-              RoomMemberField.create().id(user1Id).owner(true),
-              RoomMemberField.create().id(user2Id).owner(false)));
-      UUID meetingId =
-          meetingTestUtils.generateAndSaveMeeting(
-              room1Id,
-              List.of(
-                  ParticipantBuilder.create(user1Id, user1Queue)
-                      .audioStreamOn(true)
-                      .videoStreamOn(true),
-                  ParticipantBuilder.create(user2Id, user2Queue)
-                      .audioStreamOn(true)
-                      .videoStreamOn(true)));
-      VideoServerMeeting meeting =
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId");
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meeting,
-                  user1Id.toString(),
-                  user1Queue,
-                  "connection_" + user1Queue,
-                  "audioHandleId_" + user1Queue,
-                  "videoOutHandleId_" + user1Queue,
-                  "videoInHandleId_" + user1Queue,
-                  "screenHandleId_" + user1Queue)
-              .videoOutStreamOn(true)
-              .videoInStreamOn(true));
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meeting,
-                  user2Id.toString(),
-                  user2Queue,
-                  "connection_" + user2Queue,
-                  "audioHandleId_" + user2Queue,
-                  "videoOutHandleId_" + user2Queue,
-                  "videoInHandleId_" + user2Queue,
-                  "screenHandleId_" + user2Queue)
-              .videoOutStreamOn(true));
+        "Given an active meeting, the participant gets the signalling path and a token bound to"
+            + " the user and the meeting")
+    void getMediaConnection_testOk() throws Exception {
+      UUID meetingId = generateMeeting(true, true);
 
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/videoInHandleId_" + user1Queue,
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{"
-              + "\"request\":\"update\","
-              + "\"subscribe\":[{\"feed\":\"82735f6d-4c6c-471e-99d9-4eef91b1ec45/video\"}]},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"ack\"}",
-          true);
+      MockHttpResponse response = dispatcher.get(url(meetingId), user1Token);
 
-      MockHttpResponse response =
-          dispatcher.put(
-              url(meetingId),
-              objectMapper.writeValueAsString(
-                  SubscriptionUpdatesDto.create()
-                      .subscribe(
-                          List.of(
-                              MediaStreamDto.create()
-                                  .type(MediaStreamDto.TypeEnum.VIDEO)
-                                  .userId(user2Id.toString())))),
-              Map.of("queue-id", user1Queue),
-              user1Token);
+      assertEquals(200, response.getStatus());
+      JsonNode connection = objectMapper.readTree(response.getContentAsString());
+      assertEquals("/services/videoserver", connection.get("path").asText());
+      JsonNode payload = tokenPayload(connection.get("token").asText());
+      assertEquals(user1Id.toString(), payload.get("sub").asText());
+      assertEquals(meetingId.toString(), payload.get("video").get("room").asText());
+      assertTrue(payload.get("video").get("roomJoin").asBoolean());
+      verifyCreateRoom(meetingId, VerificationTimes.once());
+    }
 
-      assertEquals(204, response.getStatus());
-      assertEquals(0, response.getOutput().length);
+    @Test
+    @DisplayName("Every connection request ensures the videoserver room exists")
+    void getMediaConnection_testOkCreatesRoomOnEveryRequest() throws Exception {
+      UUID meetingId = generateMeeting(true, true);
+
+      assertEquals(200, dispatcher.get(url(meetingId), user1Token).getStatus());
+      assertEquals(200, dispatcher.get(url(meetingId), user1Token).getStatus());
+
+      verifyCreateRoom(meetingId, VerificationTimes.exactly(2));
+    }
+
+    @Test
+    @DisplayName("If the user isn't authenticated, it returns a status code 401")
+    void getMediaConnection_testErrorUnauthenticatedUser() throws Exception {
+      UUID meetingId = generateMeeting(true, true);
+
+      MockHttpResponse response = dispatcher.get(url(meetingId), null);
+
+      assertEquals(401, response.getStatus());
+      verifyCreateRoom(meetingId, VerificationTimes.exactly(0));
+    }
+
+    @Test
+    @DisplayName("If no videoserver is available, it returns a status code 424")
+    void getMediaConnection_testErrorVideoServerNotAvailable() throws Exception {
+      UUID meetingId = generateMeeting(true, true);
+      meetingTestUtils.closeVideoServerAvailability();
+
+      MockHttpResponse response = dispatcher.get(url(meetingId), user1Token);
+
+      assertEquals(424, response.getStatus());
+      verifyCreateRoom(meetingId, VerificationTimes.exactly(0));
     }
 
     @Test
     @DisplayName(
-        "It updates subscriptions for media stream for the current session and returns a status"
-            + " code 204")
-    void updateSubscriptionsMediaStream_testOkBothSubscribeAndUnsubscribe() throws Exception {
-      integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("name")
-              .description("description"),
-          List.of(
-              RoomMemberField.create().id(user1Id).owner(true),
-              RoomMemberField.create().id(user2Id).owner(false),
-              RoomMemberField.create().id(user3Id).owner(false)));
-      UUID meetingId =
-          meetingTestUtils.generateAndSaveMeeting(
-              room1Id,
-              List.of(
-                  ParticipantBuilder.create(user1Id, user1Queue)
-                      .audioStreamOn(true)
-                      .videoStreamOn(true),
-                  ParticipantBuilder.create(user2Id, user2Queue)
-                      .audioStreamOn(true)
-                      .videoStreamOn(true),
-                  ParticipantBuilder.create(user3Id, user3Queue)
-                      .audioStreamOn(true)
-                      .videoStreamOn(true)));
-      VideoServerMeeting meeting =
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId");
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meeting,
-                  user1Id.toString(),
-                  user1Queue,
-                  "connection_" + user1Queue,
-                  "audioHandleId_" + user1Queue,
-                  "videoOutHandleId_" + user1Queue,
-                  "videoInHandleId_" + user1Queue,
-                  "screenHandleId_" + user1Queue)
-              .videoOutStreamOn(true)
-              .videoInStreamOn(true));
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meeting,
-                  user2Id.toString(),
-                  user2Queue,
-                  "connection_" + user2Queue,
-                  "audioHandleId_" + user2Queue,
-                  "videoOutHandleId_" + user2Queue,
-                  "videoInHandleId_" + user2Queue,
-                  "screenHandleId_" + user2Queue)
-              .videoOutStreamOn(true));
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meeting,
-                  user3Id.toString(),
-                  user3Queue,
-                  "connection_" + user3Queue,
-                  "audioHandleId_" + user3Queue,
-                  "videoOutHandleId_" + user3Queue,
-                  "videoInHandleId_" + user3Queue,
-                  "screenHandleId_" + user3Queue)
-              .videoOutStreamOn(true));
-
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/videoInHandleId_" + user1Queue,
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{"
-              + "\"request\":\"update\",\"subscribe\":[{\"feed\":\"82735f6d-4c6c-471e-99d9-4eef91b1ec45/video\"}],"
-              + "\"unsubscribe\":[{\"feed\":\"ea7b9b61-bef5-4cf4-80cb-19612c42593a/video\"}]},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"ack\"}",
-          true);
-
-      MockHttpResponse response =
-          dispatcher.put(
-              url(meetingId),
-              objectMapper.writeValueAsString(
-                  SubscriptionUpdatesDto.create()
-                      .subscribe(
-                          List.of(
-                              MediaStreamDto.create()
-                                  .type(MediaStreamDto.TypeEnum.VIDEO)
-                                  .userId(user2Id.toString())))
-                      .unsubscribe(
-                          List.of(
-                              MediaStreamDto.create()
-                                  .type(MediaStreamDto.TypeEnum.VIDEO)
-                                  .userId(user3Id.toString())))),
-              Map.of("queue-id", user1Queue),
-              user1Token);
-
-      assertEquals(204, response.getStatus());
-      assertEquals(0, response.getOutput().length);
-    }
-
-    @Test
-    @DisplayName(
-        "It updates subscriptions for media stream unsubscribing for the current session and"
-            + " returns a status code 204")
-    void updateSubscriptionsMediaStream_testOkUnsubscribe() throws Exception {
-      integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("name")
-              .description("description"),
-          List.of(
-              RoomMemberField.create().id(user1Id).owner(true),
-              RoomMemberField.create().id(user2Id).owner(false)));
-      UUID meetingId =
-          meetingTestUtils.generateAndSaveMeeting(
-              room1Id,
-              List.of(
-                  ParticipantBuilder.create(user1Id, user1Queue)
-                      .audioStreamOn(true)
-                      .videoStreamOn(true),
-                  ParticipantBuilder.create(user2Id, user2Queue)
-                      .audioStreamOn(true)
-                      .videoStreamOn(true)));
-      VideoServerMeeting meeting =
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId");
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meeting,
-                  user1Id.toString(),
-                  user1Queue,
-                  "connection_" + user1Queue,
-                  "audioHandleId_" + user1Queue,
-                  "videoOutHandleId_" + user1Queue,
-                  "videoInHandleId_" + user1Queue,
-                  "screenHandleId_" + user1Queue)
-              .videoOutStreamOn(true)
-              .videoInStreamOn(true));
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meeting,
-                  user2Id.toString(),
-                  user2Queue,
-                  "connection_" + user2Queue,
-                  "audioHandleId_" + user2Queue,
-                  "videoOutHandleId_" + user2Queue,
-                  "videoInHandleId_" + user2Queue,
-                  "screenHandleId_" + user2Queue)
-              .videoOutStreamOn(true));
-
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/videoInHandleId_" + user1Queue,
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{"
-              + "\"request\":\"update\","
-              + "\"unsubscribe\":[{\"feed\":\"82735f6d-4c6c-471e-99d9-4eef91b1ec45/video\"}]},\"apisecret\":\"secret\"}",
-          "{\"janus\":\"ack\"}",
-          true);
-
-      MockHttpResponse response =
-          dispatcher.put(
-              url(meetingId),
-              objectMapper.writeValueAsString(
-                  SubscriptionUpdatesDto.create()
-                      .unsubscribe(
-                          List.of(
-                              MediaStreamDto.create()
-                                  .type(MediaStreamDto.TypeEnum.VIDEO)
-                                  .userId(user2Id.toString())))),
-              Map.of("queue-id", user1Queue),
-              user1Token);
-
-      assertEquals(204, response.getStatus());
-      assertEquals(0, response.getOutput().length);
-    }
-
-    @Test
-    @DisplayName("If both subscribe and unsubscribe list are empty, it returns a status code 400")
-    void updateSubscriptionsMediaStream_testErrorSubscribeListAndUnsubscribeListAreEmpty()
+        "The videoserver availability is checked before the meeting, so an unknown meeting returns"
+            + " a status code 424 when no videoserver is available")
+    void getMediaConnection_testErrorVideoServerNotAvailableBeforeMeetingLookup()
         throws Exception {
-      integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("name")
-              .description("description"),
-          List.of(RoomMemberField.create().id(user1Id).owner(true)));
-      UUID meetingId =
-          meetingTestUtils.generateAndSaveMeeting(
-              room1Id,
-              List.of(
-                  ParticipantBuilder.create(user1Id, user1Queue)
-                      .audioStreamOn(true)
-                      .screenStreamOn(true)));
+      meetingTestUtils.closeVideoServerAvailability();
 
-      MockHttpResponse response =
-          dispatcher.put(
-              url(meetingId),
-              objectMapper.writeValueAsString(SubscriptionUpdatesDto.create()),
-              Map.of("queue-id", user1Queue),
-              user1Token);
+      MockHttpResponse response = dispatcher.get(url(UUID.randomUUID()), user1Token);
+
+      assertEquals(424, response.getStatus());
+    }
+
+    @Test
+    @DisplayName("If the meeting doesn't exist, it returns a status code 404")
+    void getMediaConnection_testErrorMeetingNotExists() throws Exception {
+      MockHttpResponse response = dispatcher.get(url(UUID.randomUUID()), user1Token);
+
+      assertEquals(404, response.getStatus());
+    }
+
+    @Test
+    @DisplayName("If the user isn't a meeting participant, it returns a status code 404")
+    void getMediaConnection_testErrorUserIsNotMeetingParticipant() throws Exception {
+      UUID meetingId = generateMeeting(true, false);
+
+      MockHttpResponse response = dispatcher.get(url(meetingId), user1Token);
+
+      assertEquals(404, response.getStatus());
+      verifyCreateRoom(meetingId, VerificationTimes.exactly(0));
+    }
+
+    @Test
+    @DisplayName("If the meeting isn't active, it returns a status code 400")
+    void getMediaConnection_testErrorMeetingNotActive() throws Exception {
+      UUID meetingId = generateMeeting(false, true);
+
+      MockHttpResponse response = dispatcher.get(url(meetingId), user1Token);
 
       assertEquals(400, response.getStatus());
-      assertEquals(0, response.getOutput().length);
+      verifyCreateRoom(meetingId, VerificationTimes.exactly(0));
     }
 
     @Test
-    @DisplayName("If the requested meeting doesn't exist, it returns a status code 404")
-    void updateSubscriptionsMediaStream_testErrorMeetingNotExists() throws Exception {
-      MockHttpResponse response =
-          dispatcher.put(
-              url(UUID.randomUUID()),
-              objectMapper.writeValueAsString(
-                  SubscriptionUpdatesDto.create()
-                      .subscribe(
-                          List.of(
-                              MediaStreamDto.create()
-                                  .type(MediaStreamDto.TypeEnum.VIDEO)
-                                  .userId(user2Id.toString())))
-                      .unsubscribe(
-                          List.of(
-                              MediaStreamDto.create()
-                                  .type(MediaStreamDto.TypeEnum.VIDEO)
-                                  .userId(user3Id.toString())))),
-              Map.of("queue-id", user1Queue),
-              user1Token);
+    @DisplayName("If the videoserver rejects the room creation, it returns a status code 424")
+    void getMediaConnection_testErrorRoomCreationRejected() throws Exception {
+      UUID meetingId = generateMeeting(true, true);
+      videoServerMockServer.mockRoomServiceError(
+          VideoServerMockServer.CREATE_ROOM, 500, "internal");
 
-      assertEquals(404, response.getStatus());
-      assertEquals(0, response.getOutput().length);
+      MockHttpResponse response = dispatcher.get(url(meetingId), user1Token);
+
+      assertEquals(424, response.getStatus());
     }
 
     @Test
-    @DisplayName("If the user isn’t authenticated, it returns a status code 401")
-    void updateSubscriptionsMediaStream_testErrorUnauthenticatedUser() throws Exception {
-      MockHttpResponse response =
-          dispatcher.put(
-              url(UUID.randomUUID()),
-              objectMapper.writeValueAsString(
-                  SubscriptionUpdatesDto.create()
-                      .subscribe(
-                          List.of(
-                              MediaStreamDto.create()
-                                  .type(MediaStreamDto.TypeEnum.VIDEO)
-                                  .userId(user2Id.toString())))
-                      .unsubscribe(
-                          List.of(
-                              MediaStreamDto.create()
-                                  .type(MediaStreamDto.TypeEnum.VIDEO)
-                                  .userId(user3Id.toString())))),
-              Map.of(),
-              null);
+    @DisplayName("If the videoserver is unreachable during the room creation, it returns 424")
+    void getMediaConnection_testErrorRoomCreationUnreachable() throws Exception {
+      UUID meetingId = generateMeeting(true, true);
+      videoServerMockServer.mockRoomServiceError(
+          VideoServerMockServer.CREATE_ROOM, 503, "unavailable");
 
-      assertEquals(401, response.getStatus());
-      assertEquals(0, response.getOutput().length);
-    }
-  }
+      MockHttpResponse response = dispatcher.get(url(meetingId), user1Token);
 
-  @Nested
-  @DisplayName("Answer rtc media stream tests")
-  class AnswerRtcMediaStreamTests {
-
-    private String url(UUID meetingId) {
-      return String.format("/meetings/%s/media/answer", meetingId);
-    }
-
-    @Test
-    @DisplayName(
-        "It answers with rtc for media stream with set handle id for the current session and"
-            + " returns a status code 204")
-    void answerRtcMediaStream_testOk() throws Exception {
-      integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("name")
-              .description("description"),
-          List.of(RoomMemberField.create().id(user1Id).owner(true)));
-      UUID meetingId =
-          meetingTestUtils.generateAndSaveMeeting(
-              room1Id,
-              List.of(
-                  ParticipantBuilder.create(user1Id, user1Queue)
-                      .audioStreamOn(true)
-                      .videoStreamOn(true)));
-      VideoServerMeeting meeting =
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId");
-      meetingTestUtils.updateVideoServerSession(
-          meetingTestUtils
-              .insertVideoServerSession(
-                  meeting,
-                  user1Id.toString(),
-                  user1Queue,
-                  "connection_" + user1Queue,
-                  "audioHandleId_" + user1Queue,
-                  "videoOutHandleId_" + user1Queue,
-                  "videoInHandleId_" + user1Queue,
-                  "screenHandleId_" + user1Queue)
-              .videoOutStreamOn(true));
-
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/videoInHandleId_" + user1Queue,
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"start\"},"
-              + "\"apisecret\":\"secret\",\"jsep\":{\"type\":\"ANSWER\",\"sdp\":\"sdp\"}}",
-          "{\"janus\":\"ack\"}",
-          true);
-
-      MockHttpResponse response =
-          dispatcher.put(
-              url(meetingId),
-              objectMapper.writeValueAsString(SessionDescriptionProtocolDto.create().sdp("sdp")),
-              Map.of("queue-id", user1Queue),
-              user1Token);
-
-      assertEquals(204, response.getStatus());
-      assertEquals(0, response.getOutput().length);
-    }
-
-    @Test
-    @DisplayName("If the requested meeting doesn't exist, it returns a status code 404")
-    void answerRtcMediaStream_testErrorMeetingNotExists() throws Exception {
-      MockHttpResponse response =
-          dispatcher.put(
-              url(UUID.randomUUID()),
-              objectMapper.writeValueAsString(SessionDescriptionProtocolDto.create().sdp("sdp")),
-              Map.of("queue-id", user1Queue),
-              user1Token);
-
-      assertEquals(404, response.getStatus());
-      assertEquals(0, response.getOutput().length);
-    }
-
-    @Test
-    @DisplayName("If the user isn’t authenticated, it returns a status code 401")
-    void answerRtcMediaStream_testErrorUnauthenticatedUser() throws Exception {
-      MockHttpResponse response =
-          dispatcher.put(
-              url(UUID.randomUUID()),
-              objectMapper.writeValueAsString(SessionDescriptionProtocolDto.create().sdp("sdp")),
-              Map.of(),
-              null);
-
-      assertEquals(401, response.getStatus());
-      assertEquals(0, response.getOutput().length);
-    }
-  }
-
-  @Nested
-  @DisplayName("Offer rtc audio stream tests")
-  class OfferRtcAudioStreamTests {
-
-    private String url(UUID meetingId) {
-      return String.format("/meetings/%s/audio/offer", meetingId);
-    }
-
-    @Test
-    @DisplayName(
-        "It offers with rtc for audio stream with set handle id for the current session and returns"
-            + " a status code 204")
-    void offerRtcAudioStream_testOk() throws Exception {
-      integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("name")
-              .description("description"),
-          List.of(RoomMemberField.create().id(user1Id).owner(true)));
-      UUID meetingId =
-          meetingTestUtils.generateAndSaveMeeting(
-              room1Id, List.of(ParticipantBuilder.create(user1Id, user1Queue)));
-      VideoServerMeeting meeting =
-          meetingTestUtils.insertVideoServerMeeting(
-              meetingId.toString(),
-              "connectionId",
-              "audioHandleId",
-              "videoHandleId",
-              "audioRoomId",
-              "videoRoomId");
-      meetingTestUtils.insertVideoServerSession(
-          meeting,
-          user1Id.toString(),
-          user1Queue,
-          "connection_" + user1Queue,
-          "audioHandleId_" + user1Queue,
-          "videoOutHandleId_" + user1Queue,
-          "videoInHandleId_" + user1Queue,
-          "screenHandleId_" + user1Queue);
-
-      videoServerMockServer.mockRequestedResponse(
-          "POST",
-          "/janus/connection_" + user1Queue + "/audioHandleId_" + user1Queue,
-          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{"
-              + "\"request\":\"join\",\"room\":\"audioRoomId\",\"id\":\"332a9527-3388-4207-be77-6d7e2978a723\",\"muted\":true,"
-              + "\"filename\":\"${json-unit.ignore-element}\"},"
-              + "\"apisecret\":\"secret\",\"jsep\":{\"type\":\"OFFER\",\"sdp\":\"sdp\"}}",
-          "{\"janus\":\"ack\"}",
-          true);
-
-      MockHttpResponse response =
-          dispatcher.put(
-              url(meetingId),
-              objectMapper.writeValueAsString(SessionDescriptionProtocolDto.create().sdp("sdp")),
-              Map.of("queue-id", user1Queue),
-              user1Token);
-
-      assertEquals(204, response.getStatus());
-      assertEquals(0, response.getOutput().length);
-    }
-
-    @Test
-    @DisplayName("If the requested meeting doesn't exist, it returns a status code 404")
-    void offerRtcAudioStream_testErrorMeetingNotExists() throws Exception {
-      MockHttpResponse response =
-          dispatcher.put(
-              url(UUID.randomUUID()),
-              objectMapper.writeValueAsString(SessionDescriptionProtocolDto.create().sdp("sdp")),
-              Map.of("queue-id", user1Queue),
-              user1Token);
-
-      assertEquals(404, response.getStatus());
-      assertEquals(0, response.getOutput().length);
-    }
-
-    @Test
-    @DisplayName("If the user isn’t authenticated, it returns a status code 401")
-    void offerRtcAudioStream_testErrorUnauthenticatedUser() throws Exception {
-      MockHttpResponse response =
-          dispatcher.put(
-              url(UUID.randomUUID()),
-              objectMapper.writeValueAsString(SessionDescriptionProtocolDto.create().sdp("sdp")),
-              Map.of(),
-              null);
-
-      assertEquals(401, response.getStatus());
-      assertEquals(0, response.getOutput().length);
+      assertEquals(424, response.getStatus());
     }
   }
 
