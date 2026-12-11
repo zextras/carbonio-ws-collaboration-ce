@@ -72,9 +72,7 @@ SPDX-License-Identifier: AGPL-3.0-only
              codebase, so it must now be declared explicitly. -->
         <io.vavr.version>0.11.0</io.vavr.version>
         <!-- Jetty -->
-        <org.eclipse.jetty.version>12.0.19</org.eclipse.jetty.version>
-        <org.eclipse.jetty.servlet.version>12.1.16</org.eclipse.jetty.servlet.version>
-        <org.eclipse.jetty.websocket.version>12.1.16</org.eclipse.jetty.websocket.version>
+        <org.eclipse.jetty.version>12.1.16</org.eclipse.jetty.version>
         <!-- Guice -->
         <com.google.inject.version>7.0.0</com.google.inject.version>
         <!-- Rest easy -->
@@ -189,13 +187,13 @@ SPDX-License-Identifier: AGPL-3.0-only
             <dependency>
                 <groupId>org.eclipse.jetty.ee10</groupId>
                 <artifactId>jetty-ee10-servlet</artifactId>
-                <version>${org.eclipse.jetty.servlet.version}</version>
+                <version>${org.eclipse.jetty.version}</version>
             </dependency>
 
             <dependency>
                 <groupId>org.eclipse.jetty.ee10.websocket</groupId>
                 <artifactId>jetty-ee10-websocket-jakarta-server</artifactId>
-                <version>${org.eclipse.jetty.websocket.version}</version>
+                <version>${org.eclipse.jetty.version}</version>
             </dependency>
 
             <dependency>
