@@ -1,3 +1,13 @@
+## [2.0.0](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.16.9...v2.0.0) (2026-12-28)
+
+### ⚠ BREAKING CHANGES
+
+* the REST and WebSocket API are 2.0.0 only. Requests with X-WSC-API-VERSION 1.x get 422, the WebSocket offers only the 2.0.0 subprotocol, the octet-stream insertAttachment operation is removed and event times are the stored database times (sentDate removed).
+
+### Features
+
+* [CO-4218] replace MongooseIM with native WSC messaging ([#366](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/366)) ([c3ea2df](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/c3ea2df7fd2f86cb4ddbf9ba5944cc5183d49985))
+
 ## [1.16.9](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.16.8...v1.16.9) (2026-12-27)
 
 ## [1.16.8](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.16.7...v1.16.8) (2026-12-22)
