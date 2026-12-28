@@ -33,21 +33,23 @@ source=(
   "intentions.json"
   "policies.json"
   "service-protocol.json"
+  "rollback-2.0-to-1.x.sql"
 )
 sha256sums=(
   'e9f6604fd073a5cf3cf9b448d6f9f372a64e23f84fc26d7a0fac6d55b11f0c6a'
   'SKIP'
   'ca8de80622da5671a381696c42e95ae78c885480113ec58602b9059ea4d7b31c'
   '007fcbd0b55a0d2caf6394cb1f22d88ba204d3a65fb4a6e236a0884e95a4f53a'
-  '062be13cb7122a3aad7bb8ec2a303264748e07720dcf3df433ac0aa55cb3ec6b'
-  '973cb2059000f567205db9f5bcda55c87a66bfbc91e90b95a4fdaab983467530'
-  '9fe4d3b3d62ab0626fbc960dfb0e45a50e64f6837ca8fb5153890c838a57d31d'
+  'a603c902deb73d530a07e9293ce77fe2e0de469c5e30a31e18b8815ef7eb19de'
+  'e509ef59c184a6f0bbe8eac2ac7206324fdf244863b9bbca5f76cf4576bf6228'
+  '12857b5797c233deb7188d79facbee18bbb3ed09f5d6f634ce823ee05b0495e4'
   '6c6b7ee8a6d5768fe528cea3e72e76c11e725e4b9156670294b21097d673b4f9'
   '1c1f84fee824eab9c52c3cba743c2d111ee8a01069a63ca8bee9691535ba5554'
   '99fcaf768357c8be4a4301a1edf63d7059f5c032cf38a889cd3114d4737f60ee'
   '67ced69e3193d27cc2ff95b8ebbcbc092c297fccea95b9bccc8b720fba88dec7'
-  '202427eba34ef5b195575ff6cb48a5b21c6233114e09e468cc40017ea4e16f8b'
+  '734bd847a05d07018bbd04ba8615e6726f00f8b74387da76b4a3083099878bbe'
   'a805fcb27d94d7d935fed0e335850137d38e74b43dab06f478acf3308c25f089'
+  'SKIP'
 )
 
 _package_common() {
@@ -73,6 +75,8 @@ _package_common() {
     "${pkgdir}/etc/carbonio/ws-collaboration/service-discover/policies.json"
   install -Dm644 "${srcdir}/service-protocol.json" \
     "${pkgdir}/etc/carbonio/ws-collaboration/service-discover/service-protocol.json"
+  install -Dm644 "${srcdir}/rollback-2.0-to-1.x.sql" \
+    "${pkgdir}/usr/share/carbonio/carbonio-ws-collaboration/rollback-2.0-to-1.x.sql"
 }
 
 _package_systemd() {
@@ -121,12 +125,20 @@ prerm() {
   fi
 }
 
-postrm() {
+postrm__apt() {
   rm -f /etc/carbonio/ws-collaboration/service-discover/token
-  rm -f /etc/zextras/service-discover/carbonio-ws-collaboration.hcl
   if [ "$1" = "purge" ]; then
+    rm -f /etc/zextras/service-discover/carbonio-ws-collaboration.hcl
     rm -f /etc/zextras/service-discover/carbonio-ws-collaboration.env
   fi
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || :
+  fi
+}
+
+postrm__yum() {
+  rm -f /etc/carbonio/ws-collaboration/service-discover/token
+  rm -f /etc/zextras/service-discover/carbonio-ws-collaboration.hcl
   if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || :
   fi

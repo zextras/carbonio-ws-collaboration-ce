@@ -4,9 +4,7 @@
 
 package com.zextras.carbonio.chats.core.data.entity;
 
-import com.zextras.carbonio.chats.model.RoomTypeDto;
-import io.ebean.annotation.WhenCreated;
-import io.ebean.annotation.WhenModified;
+import com.zextras.carbonio.chats.core.data.type.RoomType;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -37,7 +35,7 @@ public class Room {
 
   @Column(name = "TYPE", length = 32, nullable = false)
   @Enumerated(EnumType.STRING)
-  private RoomTypeDto type;
+  private RoomType type;
 
   // This is a redundancy which simplifies querying, allowing us to retrieve this without a join on
   // the attachment table
@@ -48,14 +46,12 @@ public class Room {
   @Column(name = "MEETING_ID", length = 64)
   private String meetingId;
 
-  @Column(name = "CREATED_AT")
+  @Column(name = "CREATED_AT", insertable = false, updatable = false)
   @Temporal(TemporalType.TIMESTAMP)
-  @WhenCreated
   private OffsetDateTime createdAt;
 
-  @Column(name = "UPDATED_AT")
+  @Column(name = "UPDATED_AT", insertable = false, updatable = false)
   @Temporal(TemporalType.TIMESTAMP)
-  @WhenModified
   private OffsetDateTime updatedAt;
 
   @OneToMany(mappedBy = "room", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
@@ -95,11 +91,11 @@ public class Room {
     return this;
   }
 
-  public RoomTypeDto getType() {
+  public RoomType getType() {
     return type;
   }
 
-  public Room type(RoomTypeDto type) {
+  public Room type(RoomType type) {
     this.type = type;
     return this;
   }

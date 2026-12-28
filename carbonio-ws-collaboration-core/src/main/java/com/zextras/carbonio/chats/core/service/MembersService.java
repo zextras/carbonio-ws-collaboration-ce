@@ -6,9 +6,9 @@ package com.zextras.carbonio.chats.core.service;
 
 import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
+import com.zextras.carbonio.chats.core.data.model.InsertedMember;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
 import com.zextras.carbonio.chats.model.MemberDto;
-import com.zextras.carbonio.chats.model.MemberInsertedDto;
 import com.zextras.carbonio.chats.model.MemberToInsertDto;
 import java.util.List;
 import java.util.Optional;
@@ -17,25 +17,18 @@ import java.util.UUID;
 public interface MembersService {
 
   /**
-   * Adds the specified users to the room. This can only be performed by an owner of the given room
+   * Adds the specified users to the room. This can only be performed by an owner of the given room.
+   * A user listed twice is added once; the subscriptions and one MEMBER_ADDED system event per
+   * added user are written in one transaction, then one RoomMemberAdded per user is sent to every
+   * member.
    *
    * @param roomId room identifier {@link UUID }
    * @param memberToInsertDto members to add or invite {@link MemberDto }
    * @param currentUser current authenticated user {@link UserPrincipal}
-   * @return The member added or invited {@link MemberDto }
+   * @return The members added, each with the instant the history was cleared for it, if any
    */
-  List<MemberInsertedDto> insertRoomMembers(
+  List<InsertedMember> insertRoomMembers(
       UUID roomId, List<MemberToInsertDto> memberToInsertDto, UserPrincipal currentUser);
-
-  /**
-   * Removes a member from the specified room. If the specified user is different from the
-   * requester, this action is considered as a kick
-   *
-   * @param roomId room identifier {@link UUID }
-   * @param userId user identifier {@link UUID }
-   * @param currentUser current authenticated user {@link UserPrincipal}
-   */
-  void deleteRoomMember(UUID roomId, UUID userId, UserPrincipal currentUser);
 
   /**
    * Removes a member from the specified room. This is used by ParticipantService to remove a member
@@ -47,13 +40,24 @@ public interface MembersService {
   void deleteRoomMember(String userId, Room room);
 
   /**
+   * Removes a member from the specified room on behalf of the given user, who is recorded as the
+   * author of the removal. This is used by ParticipantService when a moderator kicks a temporary
+   * member out of the meeting
+   *
+   * @param userId user identifier {@link String }
+   * @param room room entity {@link Room }
+   * @param removedBy identifier of the user who removed the member {@link String }
+   */
+  void deleteRoomMember(String userId, Room room, String removedBy);
+
+  /**
    * Retrieves every member to the given room
    *
    * @param roomId room identifier {@link UUID }
    * @param currentUser current authenticated user {@link UserPrincipal}
-   * @return The room members list {@link MemberDto }
+   * @return The room members subscriptions
    */
-  List<MemberDto> getRoomMembers(UUID roomId, UserPrincipal currentUser);
+  List<Subscription> getRoomMembers(UUID roomId, UserPrincipal currentUser);
 
   /**
    * Promotes a member as room owner
@@ -79,9 +83,10 @@ public interface MembersService {
    * @param roomId room identifier {@link UUID }
    * @param members members to update {@link MemberDto }
    * @param currentUser current authenticated user {@link UserPrincipal}
-   * @return The member updated {@link MemberDto }
+   * @return The updated subscriptions
    */
-  List<MemberDto> updateRoomOwners(UUID roomId, List<MemberDto> members, UserPrincipal currentUser);
+  List<Subscription> updateRoomOwners(
+      UUID roomId, List<MemberDto> members, UserPrincipal currentUser);
 
   /**
    * Gets the subscription data of the requested room by user identifier
@@ -93,7 +98,8 @@ public interface MembersService {
   Optional<Subscription> getSubscription(UUID userId, UUID roomId);
 
   /**
-   * Adds every member into the specified room
+   * Inserts the subscription of every member into the specified room; the join time is the database
+   * one
    *
    * @param members {@link List} of member to add
    * @param room {@link Room} where to add the members to

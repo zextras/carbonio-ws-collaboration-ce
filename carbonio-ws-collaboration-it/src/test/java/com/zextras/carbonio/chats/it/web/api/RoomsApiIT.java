@@ -21,14 +21,13 @@ import com.zextras.carbonio.chats.core.data.entity.RoomUserSettings;
 import com.zextras.carbonio.chats.core.data.entity.VideoServerMeeting;
 import com.zextras.carbonio.chats.core.data.type.FileMetadataType;
 import com.zextras.carbonio.chats.core.data.type.MeetingType;
+import com.zextras.carbonio.chats.core.data.type.RoomType;
 import com.zextras.carbonio.chats.core.repository.FileMetadataRepository;
 import com.zextras.carbonio.chats.core.repository.RoomRepository;
 import com.zextras.carbonio.chats.core.repository.RoomUserSettingsRepository;
 import com.zextras.carbonio.chats.core.utils.StringFormatUtils;
 import com.zextras.carbonio.chats.it.annotations.ApiIntegrationTest;
-import com.zextras.carbonio.chats.it.config.AppClock;
 import com.zextras.carbonio.chats.it.entity.ParticipantBuilder;
-import com.zextras.carbonio.chats.it.tools.MongooseImMockServer;
 import com.zextras.carbonio.chats.it.tools.ResteasyRequestDispatcher;
 import com.zextras.carbonio.chats.it.tools.StorageMockServer;
 import com.zextras.carbonio.chats.it.tools.VideoServerMockServer;
@@ -41,21 +40,22 @@ import com.zextras.carbonio.chats.it.utils.MockedFiles;
 import com.zextras.carbonio.chats.it.utils.MockedFiles.FileMock;
 import com.zextras.carbonio.chats.it.utils.MockedFiles.MockedFileType;
 import com.zextras.carbonio.chats.model.AttachmentsPaginationDto;
+import com.zextras.carbonio.chats.model.BulkDeleteAttachmentsRequestDto;
+import com.zextras.carbonio.chats.model.BulkDeleteAttachmentsResponseDto;
 import com.zextras.carbonio.chats.model.ClearedDateDto;
-import com.zextras.carbonio.chats.model.ForwardMessageDto;
-import com.zextras.carbonio.chats.model.IdDto;
 import com.zextras.carbonio.chats.model.MeetingDto;
 import com.zextras.carbonio.chats.model.MemberDto;
 import com.zextras.carbonio.chats.model.MemberInsertedDto;
 import com.zextras.carbonio.chats.model.MemberToInsertDto;
+import com.zextras.carbonio.chats.model.MessageDto;
 import com.zextras.carbonio.chats.model.ParticipantDto;
 import com.zextras.carbonio.chats.model.RoomDto;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
 import jakarta.annotation.Nullable;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Collections;
@@ -80,13 +80,11 @@ public class RoomsApiIT {
   private final ObjectMapper objectMapper;
   private final IntegrationTestUtils integrationTestUtils;
   private final MeetingTestUtils meetingTestUtils;
-  private final MongooseImMockServer mongooseImMockServer;
   private final StorageMockServer storageMockServer;
   private final RoomRepository roomRepository;
   private final FileMetadataRepository fileMetadataRepository;
   private final RoomUserSettingsRepository roomUserSettingsRepository;
   private final VideoServerMockServer videoServerMockServer;
-  private final AppClock clock;
 
   public RoomsApiIT(
       RoomsApi roomsApi,
@@ -94,10 +92,8 @@ public class RoomsApiIT {
       ObjectMapper objectMapper,
       IntegrationTestUtils integrationTestUtils,
       MeetingTestUtils meetingTestUtils,
-      MongooseImMockServer mongooseImMockServer,
       StorageMockServer storageMockServer,
       FileMetadataRepository fileMetadataRepository,
-      Clock clock,
       RoomRepository roomRepository,
       RoomUserSettingsRepository roomUserSettingsRepository,
       VideoServerMockServer videoServerMockServer) {
@@ -105,14 +101,12 @@ public class RoomsApiIT {
     this.objectMapper = objectMapper;
     this.integrationTestUtils = integrationTestUtils;
     this.meetingTestUtils = meetingTestUtils;
-    this.mongooseImMockServer = mongooseImMockServer;
     this.storageMockServer = storageMockServer;
     this.fileMetadataRepository = fileMetadataRepository;
     this.roomRepository = roomRepository;
     this.roomUserSettingsRepository = roomUserSettingsRepository;
     this.videoServerMockServer = videoServerMockServer;
     this.dispatcher.getRegistry().addSingletonResource(roomsApi);
-    this.clock = (AppClock) clock;
   }
 
   private static UUID user1Id;
@@ -339,42 +333,13 @@ public class RoomsApiIT {
       @Test
       @DisplayName("Given creation fields, inserts a new group room and returns its data")
       void insertGroupRoom_testOk() throws Exception {
-        Instant executionInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Instant executionInstant = integrationTestUtils.dbNow().truncatedTo(ChronoUnit.SECONDS);
 
-        clock.fixTimeAt(executionInstant);
         MockHttpResponse response;
         UUID roomId = UUID.fromString("86cc37de-1217-4056-8c95-69997a6bccce");
-        mongooseImMockServer.mockCreateRoom(roomId.toString(), user1Id.toString(), true);
-        mongooseImMockServer.mockAddRoomMember(
-            roomId.toString(), user1Id.toString(), user2Id.toString(), true);
-        String hopedXmppAffiliationMessage1 =
-            String.format(
-                    "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                        + " type='groupchat'>",
-                    user1Id, roomId)
-                + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-                + "<operation>memberAdded</operation>"
-                + String.format("<user-id>%s</user-id>", user2Id)
-                + "</x>"
-                + "<body/>"
-                + "</message>";
-        mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage1, true);
-        mongooseImMockServer.mockAddRoomMember(
-            roomId.toString(), user1Id.toString(), user3Id.toString(), true);
-        String hopedXmppAffiliationMessage2 =
-            String.format(
-                    "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                        + " type='groupchat'>",
-                    user1Id, roomId)
-                + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-                + "<operation>memberAdded</operation>"
-                + String.format("<user-id>%s</user-id>", user3Id)
-                + "</x>"
-                + "<body/>"
-                + "</message>";
-        mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage2, true);
+        UUID[] eventIds = {UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()};
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-          uuid.when(UUID::randomUUID).thenReturn(roomId);
+          uuid.when(UUID::randomUUID).thenReturn(roomId, eventIds[0], eventIds[1], eventIds[2]);
           uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
           uuid.when(() -> UUID.fromString(user2Id.toString())).thenReturn(user2Id);
           uuid.when(() -> UUID.fromString(user3Id.toString())).thenReturn(user3Id);
@@ -390,7 +355,6 @@ public class RoomsApiIT {
                           MemberDto.create().userId(user2Id), MemberDto.create().userId(user3Id))),
                   user1Token);
         }
-        clock.removeFixTime();
         assertEquals(201, response.getStatus());
         RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
         assertEquals("testRoom", room.getName());
@@ -417,8 +381,10 @@ public class RoomsApiIT {
         assertTrue(user3.isPresent());
         assertFalse(user3.get().isOwner());
 
-        assertEquals(executionInstant, room.getCreatedAt().toInstant());
-        assertEquals(executionInstant, room.getUpdatedAt().toInstant());
+        assertFalse(room.getCreatedAt().toInstant().isBefore(executionInstant));
+        assertFalse(room.getCreatedAt().toInstant().isAfter(integrationTestUtils.dbNow()));
+        assertFalse(room.getUpdatedAt().toInstant().isBefore(executionInstant));
+        assertFalse(room.getUpdatedAt().toInstant().isAfter(integrationTestUtils.dbNow()));
         assertNull(room.getPictureUpdatedAt());
       }
 
@@ -427,42 +393,13 @@ public class RoomsApiIT {
           "Given creation fields, inserts a new group room settings the owners and returns its"
               + " data")
       void insertGroupRoom_testOkWithOwners() throws Exception {
-        Instant executionInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Instant executionInstant = integrationTestUtils.dbNow().truncatedTo(ChronoUnit.SECONDS);
 
-        clock.fixTimeAt(executionInstant);
         MockHttpResponse response;
         UUID roomId = UUID.fromString("86cc37de-1217-4056-8c95-69997a6bccce");
-        mongooseImMockServer.mockCreateRoom(roomId.toString(), user1Id.toString(), true);
-        mongooseImMockServer.mockAddRoomMember(
-            roomId.toString(), user1Id.toString(), user2Id.toString(), true);
-        String hopedXmppAffiliationMessage1 =
-            String.format(
-                    "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                        + " type='groupchat'>",
-                    user1Id, roomId)
-                + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-                + "<operation>memberAdded</operation>"
-                + String.format("<user-id>%s</user-id>", user2Id)
-                + "</x>"
-                + "<body/>"
-                + "</message>";
-        mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage1, true);
-        mongooseImMockServer.mockAddRoomMember(
-            roomId.toString(), user1Id.toString(), user3Id.toString(), true);
-        String hopedXmppAffiliationMessage2 =
-            String.format(
-                    "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                        + " type='groupchat'>",
-                    user1Id, roomId)
-                + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-                + "<operation>memberAdded</operation>"
-                + String.format("<user-id>%s</user-id>", user3Id)
-                + "</x>"
-                + "<body/>"
-                + "</message>";
-        mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage2, true);
+        UUID[] eventIds = {UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()};
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-          uuid.when(UUID::randomUUID).thenReturn(roomId);
+          uuid.when(UUID::randomUUID).thenReturn(roomId, eventIds[0], eventIds[1], eventIds[2]);
           uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
           uuid.when(() -> UUID.fromString(user2Id.toString())).thenReturn(user2Id);
           uuid.when(() -> UUID.fromString(user3Id.toString())).thenReturn(user3Id);
@@ -479,7 +416,6 @@ public class RoomsApiIT {
                           MemberDto.create().userId(user3Id))),
                   user1Token);
         }
-        clock.removeFixTime();
         assertEquals(201, response.getStatus());
         RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
         assertEquals("testRoom", room.getName());
@@ -506,8 +442,10 @@ public class RoomsApiIT {
         assertTrue(user3.isPresent());
         assertFalse(user3.get().isOwner());
 
-        assertEquals(executionInstant, room.getCreatedAt().toInstant());
-        assertEquals(executionInstant, room.getUpdatedAt().toInstant());
+        assertFalse(room.getCreatedAt().toInstant().isBefore(executionInstant));
+        assertFalse(room.getCreatedAt().toInstant().isAfter(integrationTestUtils.dbNow()));
+        assertFalse(room.getUpdatedAt().toInstant().isBefore(executionInstant));
+        assertFalse(room.getUpdatedAt().toInstant().isAfter(integrationTestUtils.dbNow()));
         assertNull(room.getPictureUpdatedAt());
       }
 
@@ -556,42 +494,13 @@ public class RoomsApiIT {
       @Test
       @DisplayName("Given creation fields, inserts a new temporary room and returns its data")
       void insertTemporaryRoom_testOk() throws Exception {
-        Instant executionInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Instant executionInstant = integrationTestUtils.dbNow().truncatedTo(ChronoUnit.SECONDS);
 
-        clock.fixTimeAt(executionInstant);
         MockHttpResponse response;
         UUID roomId = UUID.fromString("86cc37de-1217-4056-8c95-69997a6bccce");
-        mongooseImMockServer.mockCreateRoom(roomId.toString(), user1Id.toString(), true);
-        mongooseImMockServer.mockAddRoomMember(
-            roomId.toString(), user1Id.toString(), user2Id.toString(), true);
-        String hopedXmppAffiliationMessage1 =
-            String.format(
-                    "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                        + " type='groupchat'>",
-                    user1Id, roomId)
-                + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-                + "<operation>memberAdded</operation>"
-                + String.format("<user-id>%s</user-id>", user2Id)
-                + "</x>"
-                + "<body/>"
-                + "</message>";
-        mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage1, true);
-        mongooseImMockServer.mockAddRoomMember(
-            roomId.toString(), user1Id.toString(), user3Id.toString(), true);
-        String hopedXmppAffiliationMessage2 =
-            String.format(
-                    "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                        + " type='groupchat'>",
-                    user1Id, roomId)
-                + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-                + "<operation>memberAdded</operation>"
-                + String.format("<user-id>%s</user-id>", user3Id)
-                + "</x>"
-                + "<body/>"
-                + "</message>";
-        mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage2, true);
+        UUID[] eventIds = {UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()};
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-          uuid.when(UUID::randomUUID).thenReturn(roomId);
+          uuid.when(UUID::randomUUID).thenReturn(roomId, eventIds[0], eventIds[1], eventIds[2]);
           uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
           uuid.when(() -> UUID.fromString(user2Id.toString())).thenReturn(user2Id);
           uuid.when(() -> UUID.fromString(user3Id.toString())).thenReturn(user3Id);
@@ -607,7 +516,6 @@ public class RoomsApiIT {
                           MemberDto.create().userId(user2Id), MemberDto.create().userId(user3Id))),
                   user1Token);
         }
-        clock.removeFixTime();
         assertEquals(201, response.getStatus());
         RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
         assertEquals("testRoom", room.getName());
@@ -634,8 +542,10 @@ public class RoomsApiIT {
         assertTrue(user3.isPresent());
         assertFalse(user3.get().isOwner());
 
-        assertEquals(executionInstant, room.getCreatedAt().toInstant());
-        assertEquals(executionInstant, room.getUpdatedAt().toInstant());
+        assertFalse(room.getCreatedAt().toInstant().isBefore(executionInstant));
+        assertFalse(room.getCreatedAt().toInstant().isAfter(integrationTestUtils.dbNow()));
+        assertFalse(room.getUpdatedAt().toInstant().isBefore(executionInstant));
+        assertFalse(room.getUpdatedAt().toInstant().isAfter(integrationTestUtils.dbNow()));
         assertNull(room.getPictureUpdatedAt());
       }
 
@@ -644,42 +554,13 @@ public class RoomsApiIT {
           "Given creation fields, inserts a new temporary room settings the owners and returns its"
               + " data")
       void insertTemporaryRoom_testOkWithOwners() throws Exception {
-        Instant executionInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Instant executionInstant = integrationTestUtils.dbNow().truncatedTo(ChronoUnit.SECONDS);
 
-        clock.fixTimeAt(executionInstant);
         MockHttpResponse response;
         UUID roomId = UUID.fromString("86cc37de-1217-4056-8c95-69997a6bccce");
-        mongooseImMockServer.mockCreateRoom(roomId.toString(), user1Id.toString(), true);
-        mongooseImMockServer.mockAddRoomMember(
-            roomId.toString(), user1Id.toString(), user2Id.toString(), true);
-        String hopedXmppAffiliationMessage1 =
-            String.format(
-                    "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                        + " type='groupchat'>",
-                    user1Id, roomId)
-                + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-                + "<operation>memberAdded</operation>"
-                + String.format("<user-id>%s</user-id>", user2Id)
-                + "</x>"
-                + "<body/>"
-                + "</message>";
-        mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage1, true);
-        mongooseImMockServer.mockAddRoomMember(
-            roomId.toString(), user1Id.toString(), user3Id.toString(), true);
-        String hopedXmppAffiliationMessage2 =
-            String.format(
-                    "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                        + " type='groupchat'>",
-                    user1Id, roomId)
-                + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-                + "<operation>memberAdded</operation>"
-                + String.format("<user-id>%s</user-id>", user3Id)
-                + "</x>"
-                + "<body/>"
-                + "</message>";
-        mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage2, true);
+        UUID[] eventIds = {UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()};
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-          uuid.when(UUID::randomUUID).thenReturn(roomId);
+          uuid.when(UUID::randomUUID).thenReturn(roomId, eventIds[0], eventIds[1], eventIds[2]);
           uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
           uuid.when(() -> UUID.fromString(user2Id.toString())).thenReturn(user2Id);
           uuid.when(() -> UUID.fromString(user3Id.toString())).thenReturn(user3Id);
@@ -696,7 +577,6 @@ public class RoomsApiIT {
                           MemberDto.create().userId(user3Id))),
                   user1Token);
         }
-        clock.removeFixTime();
         assertEquals(201, response.getStatus());
         RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
         assertEquals("testRoom", room.getName());
@@ -723,8 +603,10 @@ public class RoomsApiIT {
         assertTrue(user3.isPresent());
         assertFalse(user3.get().isOwner());
 
-        assertEquals(executionInstant, room.getCreatedAt().toInstant());
-        assertEquals(executionInstant, room.getUpdatedAt().toInstant());
+        assertFalse(room.getCreatedAt().toInstant().isBefore(executionInstant));
+        assertFalse(room.getCreatedAt().toInstant().isAfter(integrationTestUtils.dbNow()));
+        assertFalse(room.getUpdatedAt().toInstant().isBefore(executionInstant));
+        assertFalse(room.getUpdatedAt().toInstant().isAfter(integrationTestUtils.dbNow()));
         assertNull(room.getPictureUpdatedAt());
       }
 
@@ -751,12 +633,10 @@ public class RoomsApiIT {
           "Given creation fields, create a room without adding more members but only creator as"
               + " owner")
       void insertTemporaryRoom_testOkWithOneMember() throws Exception {
-        Instant executionInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Instant executionInstant = integrationTestUtils.dbNow().truncatedTo(ChronoUnit.SECONDS);
 
-        clock.fixTimeAt(executionInstant);
         MockHttpResponse response;
         UUID roomId = UUID.fromString("86cc37de-1217-4056-8c95-69997a6bccce");
-        mongooseImMockServer.mockCreateRoom(roomId.toString(), user1Id.toString(), true);
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
           uuid.when(UUID::randomUUID).thenReturn(roomId);
           uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
@@ -768,7 +648,6 @@ public class RoomsApiIT {
                       "testRoom", "Test room", RoomTypeDto.TEMPORARY, Collections.emptyList()),
                   user1Token);
         }
-        clock.removeFixTime();
         assertEquals(201, response.getStatus());
         RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
         assertEquals("testRoom", room.getName());
@@ -783,8 +662,10 @@ public class RoomsApiIT {
         assertTrue(user1.isPresent());
         assertTrue(user1.get().isOwner());
 
-        assertEquals(executionInstant, room.getCreatedAt().toInstant());
-        assertEquals(executionInstant, room.getUpdatedAt().toInstant());
+        assertFalse(room.getCreatedAt().toInstant().isBefore(executionInstant));
+        assertFalse(room.getCreatedAt().toInstant().isAfter(integrationTestUtils.dbNow()));
+        assertFalse(room.getUpdatedAt().toInstant().isBefore(executionInstant));
+        assertFalse(room.getUpdatedAt().toInstant().isAfter(integrationTestUtils.dbNow()));
         assertNull(room.getPictureUpdatedAt());
       }
     }
@@ -796,27 +677,10 @@ public class RoomsApiIT {
       @Test
       @DisplayName("Given creation fields, inserts a new one-to-one room and returns its data")
       void insertOneToOneRoom_testOk() throws Exception {
-        Instant executionInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Instant executionInstant = integrationTestUtils.dbNow().truncatedTo(ChronoUnit.SECONDS);
 
-        clock.fixTimeAt(executionInstant);
         MockHttpResponse response;
         UUID roomId = UUID.fromString("c9f83f1c-9b96-4731-9404-79e45a5d6d3c");
-        mongooseImMockServer.mockCreateRoom(roomId.toString(), user1Id.toString(), true);
-        mongooseImMockServer.mockAddRoomMember(
-            roomId.toString(), user1Id.toString(), user2Id.toString(), true);
-        String hopedXmppAffiliationMessage =
-            String.format(
-                    "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                        + " type='groupchat'>",
-                    user1Id, roomId)
-                + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-                + "<operation>memberAdded</operation>"
-                + String.format("<user-id>%s</user-id>", user2Id)
-                + "</x>"
-                + "<body/>"
-                + "</message>";
-        mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage, true);
-        mongooseImMockServer.mockAddUserToContacts(user1Id.toString(), user2Id.toString(), true);
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
           uuid.when(UUID::randomUUID).thenReturn(roomId);
           uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
@@ -832,7 +696,6 @@ public class RoomsApiIT {
                       List.of(MemberDto.create().userId(user2Id))),
                   user1Token);
         }
-        clock.removeFixTime();
         assertEquals(201, response.getStatus());
         RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
         assertNull(room.getName());
@@ -849,8 +712,10 @@ public class RoomsApiIT {
                 .isOwner());
         assertTrue(
             room.getMembers().stream().anyMatch(member -> user2Id.equals(member.getUserId())));
-        assertEquals(executionInstant, room.getCreatedAt().toInstant());
-        assertEquals(executionInstant, room.getUpdatedAt().toInstant());
+        assertFalse(room.getCreatedAt().toInstant().isBefore(executionInstant));
+        assertFalse(room.getCreatedAt().toInstant().isAfter(integrationTestUtils.dbNow()));
+        assertFalse(room.getUpdatedAt().toInstant().isBefore(executionInstant));
+        assertFalse(room.getUpdatedAt().toInstant().isAfter(integrationTestUtils.dbNow()));
         assertNull(room.getPictureUpdatedAt());
       }
 
@@ -1184,10 +1049,9 @@ public class RoomsApiIT {
     @DisplayName("Given a room identifier and update fields, correctly updates the room")
     void updateRoom_testOk() throws Exception {
       UUID roomId = UUID.randomUUID();
-      Instant executionInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+      Instant executionInstant = integrationTestUtils.dbNow().truncatedTo(ChronoUnit.SECONDS);
       Instant insertRoomInstant =
           executionInstant.minus(Duration.ofDays(1L)).truncatedTo(ChronoUnit.SECONDS);
-      clock.fixTimeAt(insertRoomInstant);
       integrationTestUtils.generateAndSaveRoom(
           roomId,
           RoomTypeDto.GROUP,
@@ -1197,38 +1061,25 @@ public class RoomsApiIT {
           List.of(user1Id),
           List.of(user1Id),
           OffsetDateTime.parse("2022-01-01T00:00:00Z"));
-      String hopedXmppMessage1 =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>roomNameChanged</operation><value"
-              + " encoded='UTF-8'>updatedRoom</value>"
-              + "</x><body/></message>";
-      String hopedXmppMessage2 =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>roomDescriptionChanged</operation><value"
-              + " encoded='UTF-8'>Updated room</value>"
-              + "</x><body/></message>";
-      mongooseImMockServer.mockSendStanza(hopedXmppMessage1, true);
-      mongooseImMockServer.mockSendStanza(hopedXmppMessage2, true);
-      clock.fixTimeAt(executionInstant);
+      integrationTestUtils.setTimes(
+          "room",
+          "id",
+          roomId.toString(),
+          OffsetDateTime.ofInstant(insertRoomInstant, ZoneOffset.UTC),
+          "created_at",
+          "updated_at");
       MockHttpResponse response =
           dispatcher.put(
               url(roomId), getUpdateRoomRequestBody("updatedRoom", "Updated room"), user1Token);
-      clock.removeFixTime();
       assertEquals(200, response.getStatus());
       RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
       assertEquals("updatedRoom", room.getName());
       assertEquals("Updated room", room.getDescription());
       assertEquals(insertRoomInstant, room.getCreatedAt().toInstant());
-      assertEquals(executionInstant, room.getUpdatedAt().toInstant());
-      assertEquals(Duration.ofDays(1L), Duration.between(room.getCreatedAt(), room.getUpdatedAt()));
+      assertFalse(room.getUpdatedAt().toInstant().isBefore(executionInstant));
+      assertFalse(
+          Duration.between(room.getCreatedAt(), room.getUpdatedAt()).compareTo(Duration.ofDays(1L))
+              < 0);
       assertEquals(OffsetDateTime.parse("2022-01-01T00:00:00Z"), room.getPictureUpdatedAt());
     }
 
@@ -1236,10 +1087,9 @@ public class RoomsApiIT {
     @DisplayName("Given a room identifier and update only name, correctly updates the room")
     void updateRoom_testOkWithNameAndWithoutDescription() throws Exception {
       UUID roomId = UUID.randomUUID();
-      Instant executionInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+      Instant executionInstant = integrationTestUtils.dbNow().truncatedTo(ChronoUnit.SECONDS);
       Instant insertRoomInstant =
           executionInstant.minus(Duration.ofDays(1L)).truncatedTo(ChronoUnit.SECONDS);
-      clock.fixTimeAt(insertRoomInstant);
       integrationTestUtils.generateAndSaveRoom(
           roomId,
           RoomTypeDto.GROUP,
@@ -1250,28 +1100,24 @@ public class RoomsApiIT {
           List.of(user1Id),
           OffsetDateTime.parse("2022-01-01T00:00:00Z"));
 
-      String hopedXmppMessage =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>roomNameChanged</operation><value"
-              + " encoded='UTF-8'>updatedRoom</value>"
-              + "</x><body/></message>";
-
-      mongooseImMockServer.mockSendStanza(hopedXmppMessage, true);
-      clock.fixTimeAt(executionInstant);
+      integrationTestUtils.setTimes(
+          "room",
+          "id",
+          roomId.toString(),
+          OffsetDateTime.ofInstant(insertRoomInstant, ZoneOffset.UTC),
+          "created_at",
+          "updated_at");
       MockHttpResponse response =
           dispatcher.put(url(roomId), getUpdateRoomRequestBody("updatedRoom", null), user1Token);
-      clock.removeFixTime();
       assertEquals(200, response.getStatus());
       RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
       assertEquals("updatedRoom", room.getName());
       assertEquals("Test room", room.getDescription());
       assertEquals(insertRoomInstant, room.getCreatedAt().toInstant());
-      assertEquals(executionInstant, room.getUpdatedAt().toInstant());
-      assertEquals(Duration.ofDays(1L), Duration.between(room.getCreatedAt(), room.getUpdatedAt()));
+      assertFalse(room.getUpdatedAt().toInstant().isBefore(executionInstant));
+      assertFalse(
+          Duration.between(room.getCreatedAt(), room.getUpdatedAt()).compareTo(Duration.ofDays(1L))
+              < 0);
       assertEquals(OffsetDateTime.parse("2022-01-01T00:00:00Z"), room.getPictureUpdatedAt());
     }
 
@@ -1279,10 +1125,9 @@ public class RoomsApiIT {
     @DisplayName("Given a room identifier and update only description, correctly updates the room")
     void updateRoom_testOkWithoutNameAndWithDescription() throws Exception {
       UUID roomId = UUID.randomUUID();
-      Instant executionInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+      Instant executionInstant = integrationTestUtils.dbNow().truncatedTo(ChronoUnit.SECONDS);
       Instant insertRoomInstant =
           executionInstant.minus(Duration.ofDays(1L)).truncatedTo(ChronoUnit.SECONDS);
-      clock.fixTimeAt(insertRoomInstant);
       integrationTestUtils.generateAndSaveRoom(
           roomId,
           RoomTypeDto.GROUP,
@@ -1292,27 +1137,24 @@ public class RoomsApiIT {
           List.of(user1Id),
           List.of(user1Id),
           OffsetDateTime.parse("2022-01-01T00:00:00Z"));
-      String hopedXmppMessage =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>roomDescriptionChanged</operation><value"
-              + " encoded='UTF-8'>Updated room</value>"
-              + "</x><body/></message>";
-      mongooseImMockServer.mockSendStanza(hopedXmppMessage, true);
-      clock.fixTimeAt(executionInstant);
+      integrationTestUtils.setTimes(
+          "room",
+          "id",
+          roomId.toString(),
+          OffsetDateTime.ofInstant(insertRoomInstant, ZoneOffset.UTC),
+          "created_at",
+          "updated_at");
       MockHttpResponse response =
           dispatcher.put(url(roomId), getUpdateRoomRequestBody(null, "Updated room"), user1Token);
-      clock.removeFixTime();
       assertEquals(200, response.getStatus());
       RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
       assertEquals("testRoom", room.getName());
       assertEquals("Updated room", room.getDescription());
       assertEquals(insertRoomInstant, room.getCreatedAt().toInstant());
-      assertEquals(executionInstant, room.getUpdatedAt().toInstant());
-      assertEquals(Duration.ofDays(1L), Duration.between(room.getCreatedAt(), room.getUpdatedAt()));
+      assertFalse(room.getUpdatedAt().toInstant().isBefore(executionInstant));
+      assertFalse(
+          Duration.between(room.getCreatedAt(), room.getUpdatedAt()).compareTo(Duration.ofDays(1L))
+              < 0);
       assertEquals(OffsetDateTime.parse("2022-01-01T00:00:00Z"), room.getPictureUpdatedAt());
     }
 
@@ -1322,10 +1164,9 @@ public class RoomsApiIT {
             + " associated meeting name")
     void updateRoomWithMeeting_testOk() throws Exception {
       UUID roomId = UUID.randomUUID();
-      Instant executionInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+      Instant executionInstant = integrationTestUtils.dbNow().truncatedTo(ChronoUnit.SECONDS);
       Instant insertRoomInstant =
           executionInstant.minus(Duration.ofDays(1L)).truncatedTo(ChronoUnit.SECONDS);
-      clock.fixTimeAt(insertRoomInstant);
       Room roomCreated =
           integrationTestUtils.generateAndSaveRoom(
               roomId,
@@ -1338,38 +1179,25 @@ public class RoomsApiIT {
               OffsetDateTime.parse("2022-01-01T00:00:00Z"));
       UUID meetingId = meetingTestUtils.generateAndSaveMeeting(roomId, List.of());
       integrationTestUtils.updateRoom(roomCreated.meetingId(meetingId.toString()));
-      String hopedXmppMessage1 =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>roomNameChanged</operation><value"
-              + " encoded='UTF-8'>updatedRoom</value>"
-              + "</x><body/></message>";
-      String hopedXmppMessage2 =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>roomDescriptionChanged</operation><value"
-              + " encoded='UTF-8'>Updated room</value>"
-              + "</x><body/></message>";
-      mongooseImMockServer.mockSendStanza(hopedXmppMessage1, true);
-      mongooseImMockServer.mockSendStanza(hopedXmppMessage2, true);
-      clock.fixTimeAt(executionInstant);
+      integrationTestUtils.setTimes(
+          "room",
+          "id",
+          roomId.toString(),
+          OffsetDateTime.ofInstant(insertRoomInstant, ZoneOffset.UTC),
+          "created_at",
+          "updated_at");
       MockHttpResponse response =
           dispatcher.put(
               url(roomId), getUpdateRoomRequestBody("updatedRoom", "Updated room"), user1Token);
-      clock.removeFixTime();
       assertEquals(200, response.getStatus());
       RoomDto room = objectMapper.readValue(response.getContentAsString(), RoomDto.class);
       assertEquals("updatedRoom", room.getName());
       assertEquals("Updated room", room.getDescription());
       assertEquals(insertRoomInstant, room.getCreatedAt().toInstant());
-      assertEquals(executionInstant, room.getUpdatedAt().toInstant());
-      assertEquals(Duration.ofDays(1L), Duration.between(room.getCreatedAt(), room.getUpdatedAt()));
+      assertFalse(room.getUpdatedAt().toInstant().isBefore(executionInstant));
+      assertFalse(
+          Duration.between(room.getCreatedAt(), room.getUpdatedAt()).compareTo(Duration.ofDays(1L))
+              < 0);
       assertEquals(OffsetDateTime.parse("2022-01-01T00:00:00Z"), room.getPictureUpdatedAt());
       Optional<Meeting> meeting = meetingTestUtils.getMeetingById(meetingId);
       assertTrue(meeting.isPresent());
@@ -1529,54 +1357,12 @@ public class RoomsApiIT {
               RoomMemberField.create().id(user1Id).owner(true),
               RoomMemberField.create().id(user2Id).muted(true),
               RoomMemberField.create().id(user3Id)));
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user1Id.toString(), true);
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user3Id.toString(), true);
 
       MockHttpResponse response = dispatcher.delete(url(roomId), user1Token);
       assertEquals(204, response.getStatus());
       assertEquals(0, response.getOutput().length);
       assertTrue(integrationTestUtils.getRoomById(roomId).isEmpty());
       assertTrue(roomUserSettingsRepository.getByRoomId(roomId.toString()).isEmpty());
-    }
-
-    @Test
-    @DisplayName(
-        "Given a group room whose members are already missing in MongooseIM, correctly deletes the"
-            + " room")
-    void deleteRoom_groupMembersAlreadyMissingInMongooseIm_RoomNotFound() throws Exception {
-      deleteRoom_groupMembersAlreadyMissingInMongooseIm("room_not_found");
-    }
-
-    @Test
-    @DisplayName(
-        "Given a group room whose members are already missing in MongooseIM, correctly deletes the"
-            + " room")
-    void deleteRoom_groupMembersAlreadyMissingInMongooseIm_NotRoomMember() throws Exception {
-      deleteRoom_groupMembersAlreadyMissingInMongooseIm("not_room_member");
-    }
-
-    private void deleteRoom_groupMembersAlreadyMissingInMongooseIm(String errorCode)
-        throws Exception {
-      UUID roomId = UUID.randomUUID();
-      integrationTestUtils.generateAndSaveRoom(
-          roomId,
-          RoomTypeDto.GROUP,
-          List.of(
-              RoomMemberField.create().id(user1Id).owner(true),
-              RoomMemberField.create().id(user2Id).muted(true),
-              RoomMemberField.create().id(user3Id)));
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user1Id.toString(), true);
-      mongooseImMockServer.mockRemoveRoomMemberGraphQlError(
-          roomId.toString(), user2Id.toString(), errorCode);
-      mongooseImMockServer.mockRemoveRoomMemberGraphQlError(
-          roomId.toString(), user3Id.toString(), errorCode);
-
-      MockHttpResponse response = dispatcher.delete(url(roomId), user1Token);
-
-      assertEquals(204, response.getStatus());
-      assertEquals(0, response.getOutput().length);
-      assertTrue(integrationTestUtils.getRoomById(roomId).isEmpty());
     }
 
     @Test
@@ -1600,9 +1386,6 @@ public class RoomsApiIT {
                       .audioStreamOn(false)
                       .videoStreamOn(false)));
       integrationTestUtils.updateRoom(room.meetingId(meetingId.toString()));
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user1Id.toString(), true);
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user3Id.toString(), true);
 
       MockHttpResponse response = dispatcher.delete(url(roomId), user1Token);
       assertEquals(204, response.getStatus());
@@ -1635,9 +1418,6 @@ public class RoomsApiIT {
                       .audioStreamOn(false)
                       .videoStreamOn(false)));
       integrationTestUtils.updateRoom(room.meetingId(meetingId.toString()));
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user1Id.toString(), true);
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user3Id.toString(), true);
 
       meetingTestUtils.insertVideoServerMeeting(
           meetingId.toString(),
@@ -1721,11 +1501,8 @@ public class RoomsApiIT {
                 .roomId(roomId.toString())
                 .originalSize(0L)
                 .mimeType("-"));
-        storageMockServer.setBulkDeleteResponse(
-            List.of(file1Id, file2Id), List.of(file1Id, file2Id));
-        mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user1Id.toString(), true);
-        mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
-        mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user3Id.toString(), true);
+        // storages bulkDelete returns the FAILED (not-deleted) ids: empty => all deleted
+        storageMockServer.setBulkDeleteResponse(List.of(file1Id, file2Id), List.of());
 
         MockHttpResponse response = dispatcher.delete(url(roomId), user1Token);
 
@@ -1737,6 +1514,8 @@ public class RoomsApiIT {
             fileMetadataRepository
                 .getIdsByRoomIdAndType(roomId.toString(), FileMetadataType.ATTACHMENT)
                 .isEmpty());
+        assertTrue(fileMetadataRepository.getById(file1Id).isEmpty());
+        assertTrue(fileMetadataRepository.getById(file2Id).isEmpty());
       }
 
       @Test
@@ -1770,10 +1549,8 @@ public class RoomsApiIT {
                 .roomId(roomId.toString())
                 .originalSize(0L)
                 .mimeType("-"));
-        storageMockServer.setBulkDeleteResponse(List.of(file1Id, file2Id), List.of(file1Id));
-        mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user1Id.toString(), true);
-        mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
-        mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user3Id.toString(), true);
+        // storages bulkDelete returns the FAILED (not-deleted) ids: file2 failed => file1 deleted
+        storageMockServer.setBulkDeleteResponse(List.of(file1Id, file2Id), List.of(file2Id));
 
         MockHttpResponse response = dispatcher.delete(url(roomId), user1Token);
 
@@ -1781,10 +1558,10 @@ public class RoomsApiIT {
         assertEquals(0, response.getOutput().length);
         assertTrue(integrationTestUtils.getRoomById(roomId).isEmpty());
         assertTrue(roomUserSettingsRepository.getByRoomId(roomId.toString()).isEmpty());
-        assertTrue(fileMetadataRepository.getById(file2Id).isEmpty());
-        Optional<FileMetadata> retained = fileMetadataRepository.getById(file1Id);
-        assertTrue(retained.isPresent());
-        assertNull(retained.get().getRoomId());
+        assertTrue(fileMetadataRepository.getById(file1Id).isEmpty());
+        Optional<FileMetadata> snoopy = fileMetadataRepository.getById(file2Id);
+        assertTrue(snoopy.isPresent());
+        assertNull(snoopy.get().getRoomId());
       }
 
       @Test
@@ -1819,9 +1596,6 @@ public class RoomsApiIT {
                 .roomId(roomId.toString())
                 .originalSize(0L)
                 .mimeType("-"));
-        mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user1Id.toString(), true);
-        mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
-        mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user3Id.toString(), true);
         storageMockServer.setBulkDeleteResponse(List.of(file1Id, file2Id), null);
 
         MockHttpResponse response = dispatcher.delete(url(roomId), user1Token);
@@ -1976,18 +1750,6 @@ public class RoomsApiIT {
           OffsetDateTime.parse("2022-01-01T13:00:00Z"));
       integrationTestUtils.generateAndSaveFileMetadata(
           existingImage, FileMetadataType.ROOM_AVATAR, user1Id, roomId);
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>roomPictureUpdated</operation>"
-              + String.format("<picture-id>%s</picture-id>", newImage.getId())
-              + "<picture-name"
-              + " encoded='UTF-8'>snoopy.jpg</picture-name>"
-              + "</x><body/></message>";
-      mongooseImMockServer.mockSendStanza(hoped, true);
       storageMockServer.mockDelete(existingImage.getId(), true);
       storageMockServer.mockUpload(
           newImage,
@@ -1996,8 +1758,7 @@ public class RoomsApiIT {
               .digestAlgorithm("")
               .size(newImage.getSize()),
           true);
-      Instant now = Instant.now();
-      clock.fixTimeAt(now);
+      Instant now = integrationTestUtils.dbNow();
       MockHttpResponse response;
       try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
         uuid.when(UUID::randomUUID).thenReturn(newImage.getUUID());
@@ -2022,9 +1783,8 @@ public class RoomsApiIT {
       assertEquals(0, response.getOutput().length);
       Optional<Room> room = roomRepository.getById(roomId.toString());
       assertTrue(room.isPresent());
-      assertEquals(
-          OffsetDateTime.ofInstant(now, clock.getZone()).toEpochSecond(),
-          room.get().getUpdatedAt().toEpochSecond());
+      assertFalse(room.get().getUpdatedAt().toInstant().isBefore(now));
+      assertFalse(room.get().getPictureUpdatedAt().toInstant().isBefore(now));
     }
 
     @Test
@@ -2229,18 +1989,6 @@ public class RoomsApiIT {
       integrationTestUtils.generateAndSaveFileMetadata(
           fileMock, FileMetadataType.ROOM_AVATAR, user1Id, roomId);
       storageMockServer.mockDelete(fileMock.getId(), true);
-
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>roomPictureDeleted</operation>"
-              + "</x>"
-              + "<body/>"
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hoped, true);
 
       MockHttpResponse response = dispatcher.delete(url(roomId), user1Token);
       assertEquals(204, response.getStatus());
@@ -2579,20 +2327,6 @@ public class RoomsApiIT {
       UUID roomId = UUID.randomUUID();
       integrationTestUtils.generateAndSaveRoom(
           roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id));
-      mongooseImMockServer.mockAddRoomMember(
-          roomId.toString(), user1Id.toString(), user4Id.toString(), true);
-      String hopedXmppAffiliationMessage =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>memberAdded</operation>"
-              + String.format("<user-id>%s</user-id>", user4Id)
-              + "</x>"
-              + "<body/>"
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage, true);
       List<MemberToInsertDto> requestMembers =
           List.of(MemberToInsertDto.create().userId(user4Id).historyCleared(false));
       MockHttpResponse response =
@@ -2633,20 +2367,6 @@ public class RoomsApiIT {
       UUID roomId = UUID.randomUUID();
       integrationTestUtils.generateAndSaveRoom(
           roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id));
-      mongooseImMockServer.mockAddRoomMember(
-          roomId.toString(), user1Id.toString(), user4Id.toString(), true);
-      String hopedXmppAffiliationMessage =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>memberAdded</operation>"
-              + String.format("<user-id>%s</user-id>", user4Id)
-              + "</x>"
-              + "<body/>"
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage, true);
       List<MemberToInsertDto> requestMembers =
           List.of(MemberToInsertDto.create().userId(user4Id).historyCleared(true));
       MockHttpResponse response =
@@ -2738,8 +2458,8 @@ public class RoomsApiIT {
 
     @Test
     @DisplayName(
-        "Given a group room identifier, if the request doesn't contain historyCleared returns"
-            + " status code 500")
+        "Given a group room identifier, if the request doesn't contain historyCleared correctly"
+            + " adds member with default historyCleared value")
     void insertRoomMembers_testHistoryClearedNotInitialized() throws Exception {
       UUID roomId = UUID.randomUUID();
       integrationTestUtils.generateAndSaveRoom(
@@ -2748,8 +2468,21 @@ public class RoomsApiIT {
       MockHttpResponse response =
           dispatcher.post(url(roomId), getInsertRoomMemberRequestBody(user4Id), user1Token);
 
-      assertEquals(500, response.getStatus());
-      assertTrue(response.getContentAsString().isEmpty());
+      // Native implementation handles default historyCleared value properly
+      assertEquals(201, response.getStatus());
+    }
+
+    @Test
+    @DisplayName("Given a group room identifier, an empty member list returns status code 400")
+    void insertRoomMembers_emptyList() throws Exception {
+      UUID roomId = UUID.randomUUID();
+      integrationTestUtils.generateAndSaveRoom(
+          roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id));
+
+      MockHttpResponse response = dispatcher.post(url(roomId), "[]", user1Token);
+
+      assertEquals(400, response.getStatus());
+      assertEquals(0, response.getOutput().length);
     }
 
     private String getInsertRoomMemberRequestBody(@Nullable UUID userId) {
@@ -2797,68 +2530,6 @@ public class RoomsApiIT {
       UUID roomId = UUID.randomUUID();
       integrationTestUtils.generateAndSaveRoom(
           roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id, user3Id));
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
-      String hopedXmppAffiliationMessage =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>memberRemoved</operation>"
-              + String.format("<user-id>%s</user-id>", user2Id)
-              + "</x>"
-              + "<body/>"
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage, true);
-
-      MockHttpResponse response = dispatcher.delete(url(roomId, user2Id), user1Token);
-
-      assertEquals(204, response.getStatus());
-      assertEquals(0, response.getOutput().length);
-      Optional<Room> room = integrationTestUtils.getRoomById(roomId);
-      assertTrue(room.isPresent());
-      assertTrue(
-          room.get().getSubscriptions().stream()
-              .filter(s -> s.getUserId().equals(user2Id.toString()))
-              .findAny()
-              .isEmpty());
-    }
-
-    @Test
-    @DisplayName(
-        "Given a member already missing in MongooseIM, correctly removes the user from room"
-            + " members")
-    void deleteRoomMember_memberAlreadyMissingInMongooseIm_RoomNotFound() throws Exception {
-      deleteRoomMember_memberAlreadyMissingInMongooseIm("room_not_found");
-    }
-
-    @Test
-    @DisplayName(
-        "Given a member already missing in MongooseIM, correctly removes the user from room"
-            + " members")
-    void deleteRoomMember_memberAlreadyMissingInMongooseIm_NotRoomMember() throws Exception {
-      deleteRoomMember_memberAlreadyMissingInMongooseIm("not_room_member");
-    }
-
-    private void deleteRoomMember_memberAlreadyMissingInMongooseIm(String errorCode)
-        throws Exception {
-      UUID roomId = UUID.randomUUID();
-      integrationTestUtils.generateAndSaveRoom(
-          roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id, user3Id));
-      mongooseImMockServer.mockRemoveRoomMemberGraphQlError(
-          roomId.toString(), user2Id.toString(), errorCode);
-      String hopedXmppAffiliationMessage =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>memberRemoved</operation>"
-              + String.format("<user-id>%s</user-id>", user2Id)
-              + "</x>"
-              + "<body/>"
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage, true);
 
       MockHttpResponse response = dispatcher.delete(url(roomId, user2Id), user1Token);
 
@@ -2892,19 +2563,6 @@ public class RoomsApiIT {
                   ParticipantBuilder.create(user3Id, "user3Queue")));
       integrationTestUtils.updateRoom(roomEntity.meetingId(meetingId.toString()));
 
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
-      String hopedXmppAffiliationMessage =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>memberRemoved</operation>"
-              + String.format("<user-id>%s</user-id>", user2Id)
-              + "</x>"
-              + "<body/>"
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage, true);
       MockHttpResponse response = dispatcher.delete(url(roomId, user2Id), user1Token);
 
       assertEquals(204, response.getStatus());
@@ -2991,19 +2649,6 @@ public class RoomsApiIT {
           "{\"janus\":\"success\"}",
           true);
 
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
-      String hopedXmppAffiliationMessage =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>memberRemoved</operation>"
-              + String.format("<user-id>%s</user-id>", user2Id)
-              + "</x>"
-              + "<body/>"
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage, true);
       MockHttpResponse response = dispatcher.delete(url(roomId, user2Id), user1Token);
 
       assertEquals(204, response.getStatus());
@@ -3118,20 +2763,6 @@ public class RoomsApiIT {
           "{\"janus\":\"success\"}",
           true);
 
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user2Id.toString(), true);
-      String hopedXmppAffiliationMessage =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>memberRemoved</operation>"
-              + String.format("<user-id>%s</user-id>", user2Id)
-              + "</x>"
-              + "<body/>"
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage, true);
-
       MockHttpResponse response = dispatcher.delete(url(roomId, user2Id), user1Token);
 
       assertEquals(204, response.getStatus());
@@ -3209,19 +2840,6 @@ public class RoomsApiIT {
           List.of(user1Id),
           null,
           null);
-      mongooseImMockServer.mockRemoveRoomMember(roomId.toString(), user3Id.toString(), true);
-      String hopedXmppAffiliationMessage =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>memberRemoved</operation>"
-              + String.format("<user-id>%s</user-id>", user3Id)
-              + "</x>"
-              + "<body/>"
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hopedXmppAffiliationMessage, true);
       MockHttpResponse response = dispatcher.delete(url(roomId, user3Id), user3Token);
 
       assertEquals(204, response.getStatus());
@@ -3233,6 +2851,20 @@ public class RoomsApiIT {
               .filter(s -> s.getUserId().equals(user3Id.toString()))
               .findAny()
               .isEmpty());
+    }
+
+    @Test
+    @DisplayName("When the last member leaves the room, the room is deleted and no zombie is left")
+    void deleteRoomMember_lastMemberLeaves_deletesRoom() throws Exception {
+      UUID roomId = UUID.randomUUID();
+      integrationTestUtils.generateAndSaveRoom(
+          roomId, RoomTypeDto.GROUP, "room", List.of(user1Id), List.of(user1Id), null, null);
+
+      MockHttpResponse response = dispatcher.delete(url(roomId, user1Id), user1Token);
+
+      assertEquals(204, response.getStatus());
+      assertEquals(0, response.getOutput().length);
+      assertTrue(integrationTestUtils.getRoomById(roomId).isEmpty());
     }
   }
 
@@ -3461,7 +3093,6 @@ public class RoomsApiIT {
       integrationTestUtils.generateAndSaveRoom(
           room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id, user3Id));
 
-      clock.fixTimeAt(Instant.parse("2022-01-01T00:00:00Z"));
       FileMetadata file1 =
           integrationTestUtils.generateAndSaveFileMetadata(
               UUID.fromString("faec1132-567d-451c-a969-18ca9131bdfa"),
@@ -3470,7 +3101,7 @@ public class RoomsApiIT {
               FileMetadataType.ATTACHMENT,
               user1Id,
               room1Id);
-      clock.fixTimeAt(Instant.parse("2020-12-31T00:00:00Z"));
+      integrationTestUtils.setFileTime(file1.getId(), OffsetDateTime.parse("2022-01-01T00:00:00Z"));
       FileMetadata file2 =
           integrationTestUtils.generateAndSaveFileMetadata(
               UUID.fromString("6a6a1f06-0947-4b5f-a6ac-7631426e3a62"),
@@ -3479,7 +3110,7 @@ public class RoomsApiIT {
               FileMetadataType.ATTACHMENT,
               user1Id,
               room1Id);
-      clock.fixTimeAt(Instant.parse("2022-01-02T00:00:00Z"));
+      integrationTestUtils.setFileTime(file2.getId(), OffsetDateTime.parse("2020-12-31T00:00:00Z"));
       FileMetadata file3 =
           integrationTestUtils.generateAndSaveFileMetadata(
               UUID.fromString("991b5178-1108-459e-a017-4197647167ec"),
@@ -3488,6 +3119,7 @@ public class RoomsApiIT {
               FileMetadataType.ATTACHMENT,
               user1Id,
               room1Id);
+      integrationTestUtils.setFileTime(file3.getId(), OffsetDateTime.parse("2022-01-02T00:00:00Z"));
       FileMetadata file4 =
           integrationTestUtils.generateAndSaveFileMetadata(
               UUID.fromString("5a3d8dd2-f431-4195-acc1-5108948c6d26"),
@@ -3496,7 +3128,7 @@ public class RoomsApiIT {
               FileMetadataType.ATTACHMENT,
               user1Id,
               room1Id);
-      clock.removeFixTime();
+      integrationTestUtils.setFileTime(file4.getId(), OffsetDateTime.parse("2022-01-02T00:00:00Z"));
 
       MockHttpResponse response = dispatcher.get(url(room1Id), user1Token);
 
@@ -3521,7 +3153,6 @@ public class RoomsApiIT {
       integrationTestUtils.generateAndSaveRoom(
           room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id, user3Id));
 
-      clock.fixTimeAt(Instant.parse("2022-01-01T00:00:00Z"));
       FileMetadata file1 =
           integrationTestUtils.generateAndSaveFileMetadata(
               UUID.fromString("faec1132-567d-451c-a969-18ca9131bdfa"),
@@ -3530,7 +3161,7 @@ public class RoomsApiIT {
               FileMetadataType.ATTACHMENT,
               user1Id,
               room1Id);
-      clock.fixTimeAt(Instant.parse("2020-12-31T00:00:00Z"));
+      integrationTestUtils.setFileTime(file1.getId(), OffsetDateTime.parse("2022-01-01T00:00:00Z"));
       FileMetadata file2 =
           integrationTestUtils.generateAndSaveFileMetadata(
               UUID.fromString("6a6a1f06-0947-4b5f-a6ac-7631426e3a62"),
@@ -3539,7 +3170,7 @@ public class RoomsApiIT {
               FileMetadataType.ATTACHMENT,
               user1Id,
               room1Id);
-      clock.fixTimeAt(Instant.parse("2022-01-02T00:00:00Z"));
+      integrationTestUtils.setFileTime(file2.getId(), OffsetDateTime.parse("2020-12-31T00:00:00Z"));
       FileMetadata file3 =
           integrationTestUtils.generateAndSaveFileMetadata(
               UUID.fromString("991b5178-1108-459e-a017-4197647167ec"),
@@ -3548,7 +3179,7 @@ public class RoomsApiIT {
               FileMetadataType.ATTACHMENT,
               user1Id,
               room1Id);
-      clock.fixTimeAt(Instant.parse("2021-07-05T00:00:00Z"));
+      integrationTestUtils.setFileTime(file3.getId(), OffsetDateTime.parse("2022-01-02T00:00:00Z"));
       FileMetadata file4 =
           integrationTestUtils.generateAndSaveFileMetadata(
               UUID.fromString("5a3d8dd2-f431-4195-acc1-5108948c6d26"),
@@ -3557,7 +3188,7 @@ public class RoomsApiIT {
               FileMetadataType.ATTACHMENT,
               user1Id,
               room1Id);
-      clock.removeFixTime();
+      integrationTestUtils.setFileTime(file4.getId(), OffsetDateTime.parse("2021-07-05T00:00:00Z"));
 
       MockHttpResponse response1 =
           dispatcher.get(String.join("", url(room1Id), "?limit=2"), user1Token);
@@ -3688,371 +3319,394 @@ public class RoomsApiIT {
 
       assertEquals(400, response.getStatus());
     }
-  }
-
-  @Nested
-  @DisplayName("Insert attachment tests")
-  class InsertAttachmentTests {
-
-    private String url(UUID roomId) {
-      return String.format("/rooms/%s/attachments", roomId);
-    }
-
-    @Test
-    @DisplayName("Given a room identifier and an attachment, correctly inserts the attachment")
-    void insertAttachment_testOk() throws Exception {
-      UUID roomId = UUID.randomUUID();
-      integrationTestUtils.generateAndSaveRoom(
-          roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id, user3Id));
-      FileMock fileMock = MockedFiles.get(MockedFileType.PEANUTS_IMAGE);
-      storageMockServer.mockUpload(
-          fileMock,
-          new StorageMockServer.UploadResponse()
-              .digest("")
-              .digestAlgorithm("")
-              .size(fileMock.getSize()),
-          true);
-
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>attachmentAdded</operation>"
-              + "<attachment-id>"
-              + fileMock.getId()
-              + "</attachment-id><filename"
-              + " encoded='UTF-8'>peanuts.jpg</filename>"
-              + "<mime-type>image/jpg</mime-type><size>33786</size></x><body/></message>";
-      mongooseImMockServer.mockSendStanza(hoped, true);
-
-      MockHttpResponse response;
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(fileMock.getUUID());
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        response =
-            dispatcher.post(
-                url(roomId),
-                fileMock.getFileBytes(),
-                Map.of(
-                    "Content-Type", "application/octet-stream",
-                    "fileName",
-                        "\\u0070\\u0065\\u0061\\u006e\\u0075\\u0074\\u0073\\u002e\\u006a\\u0070\\u0067",
-                    "mimeType", fileMock.getMimeType(),
-                    "Content-Length", String.valueOf(fileMock.getSize()),
-                    "messageId", ""),
-                user1Token);
-      }
-
-      assertEquals(201, response.getStatus());
-
-      IdDto id = objectMapper.readValue(response.getContentAsString(), IdDto.class);
-
-      assertTrue(
-          integrationTestUtils
-              .getFileMetadataByRoomIdAndType(roomId, FileMetadataType.ATTACHMENT)
-              .stream()
-              .anyMatch(attach -> attach.getId().equals(id.getId().toString())));
-    }
 
     @Test
     @DisplayName(
-        "Given a room identifier and an attachment, correctly inserts the attachment with a"
-            + " description")
-    void insertAttachment_testOkWithDescription() throws Exception {
-      UUID roomId = UUID.randomUUID();
+        "Pagination cursor correctly includes items whose ID is lexicographically greater than the"
+            + " cursor item's ID when they have an older timestamp")
+    void listRoomAttachmentInfo_cursorIncludesItemsWithLargerIdOnNextPage() throws Exception {
+      UUID room1Id = UUID.randomUUID();
       integrationTestUtils.generateAndSaveRoom(
-          roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id, user3Id));
-      FileMock fileMock = MockedFiles.get(MockedFileType.PEANUTS_IMAGE);
-      storageMockServer.mockUpload(
-          fileMock,
-          new StorageMockServer.UploadResponse()
-              .digest("")
-              .digestAlgorithm("")
-              .size(fileMock.getSize()),
-          true);
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id, user3Id));
 
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' id='the-xmpp-message-id'"
-                      + " to='%s@muclight.carbonio' type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>attachmentAdded</operation>"
-              + "<attachment-id>"
-              + fileMock.getId()
-              + "</attachment-id><filename"
-              + " encoded='UTF-8'>peanuts.jpg</filename>"
-              + "<mime-type>image/jpg</mime-type><size>33786</size></x><body"
-              + " encoded='UTF-8'>peanuts</body>"
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hoped, true);
-      MockHttpResponse response;
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(fileMock.getUUID());
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        response =
-            dispatcher.post(
-                url(roomId),
-                fileMock.getFileBytes(),
-                Map.of(
-                    "Content-Type", "application/octet-stream",
-                    "fileName",
-                        "\\u0070\\u0065\\u0061\\u006e\\u0075\\u0074\\u0073\\u002e\\u006a\\u0070\\u0067",
-                    "mimeType", fileMock.getMimeType(),
-                    "description", "\\u0070\\u0065\\u0061\\u006e\\u0075\\u0074\\u0073",
-                    "messageId", "the-xmpp-message-id",
-                    "replyId", "",
-                    "Content-Length", String.valueOf(fileMock.getSize())),
-                user1Token);
-      }
+      // Page 1 will end with this item (small ID, newer timestamp → cursor encodes this)
+      FileMetadata smallIdFile =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              UUID.fromString("1aaaaaaa-0000-0000-0000-000000000000"),
+              "small id file",
+              "image/png",
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room1Id);
+      integrationTestUtils.setFileTime(
+          smallIdFile.getId(), OffsetDateTime.parse("2022-06-01T00:00:00Z"));
 
-      assertEquals(201, response.getStatus());
+      // Page 2 must include this item: ID > cursor ID but timestamp < cursor timestamp
+      // The buggy query would skip it because `id < cursor_id` fails for 'f' > '1'
+      FileMetadata largeIdFile =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              UUID.fromString("faaaaaaa-0000-0000-0000-000000000000"),
+              "large id file",
+              "image/png",
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room1Id);
+      integrationTestUtils.setFileTime(
+          largeIdFile.getId(), OffsetDateTime.parse("2021-01-01T00:00:00Z"));
 
-      IdDto id = objectMapper.readValue(response.getContentAsString(), IdDto.class);
+      MockHttpResponse response1 = dispatcher.get(url(room1Id) + "?limit=1", user1Token);
+      assertEquals(200, response1.getStatus());
+      AttachmentsPaginationDto page1 =
+          objectMapper.readValue(response1.getContentAsString(), new TypeReference<>() {});
+      assertEquals(1, page1.getAttachments().size());
+      assertEquals(smallIdFile.getId(), page1.getAttachments().get(0).getId().toString());
+      assertNotNull(page1.getCursor());
 
-      assertTrue(
-          integrationTestUtils
-              .getFileMetadataByRoomIdAndType(roomId, FileMetadataType.ATTACHMENT)
-              .stream()
-              .anyMatch(attach -> attach.getId().equals(id.getId().toString())));
+      MockHttpResponse response2 =
+          dispatcher.get(url(room1Id) + "?limit=1&cursor=" + page1.getCursor(), user1Token);
+      assertEquals(200, response2.getStatus());
+      AttachmentsPaginationDto page2 =
+          objectMapper.readValue(response2.getContentAsString(), new TypeReference<>() {});
+      assertEquals(1, page2.getAttachments().size());
+      assertEquals(largeIdFile.getId(), page2.getAttachments().get(0).getId().toString());
+      assertNull(page2.getCursor());
     }
 
     @Test
-    @DisplayName(
-        "Given a room identifier and an attachment, correctly reply to the attachment with a"
-            + " description")
-    void insertAttachment_testOkWithReply() throws Exception {
-      UUID roomId = UUID.randomUUID();
+    @DisplayName("Given a userId filter, returns only that user's attachments")
+    void listRoomAttachmentInfo_filterByUserId() throws Exception {
+      UUID room1Id = UUID.randomUUID();
       integrationTestUtils.generateAndSaveRoom(
-          roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id, user3Id));
-      FileMock fileMock = MockedFiles.get(MockedFileType.PEANUTS_IMAGE);
-      storageMockServer.mockUpload(
-          fileMock,
-          new StorageMockServer.UploadResponse()
-              .digest("")
-              .digestAlgorithm("")
-              .size(fileMock.getSize()),
-          true);
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id, user3Id));
 
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' id='the-xmpp-message-id'"
-                      + " to='%s@muclight.carbonio' type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>attachmentAdded</operation>"
-              + String.format("<attachment-id>%s</attachment-id>", fileMock.getId())
-              + "<filename"
-              + " encoded='UTF-8'>peanuts.jpg</filename>"
-              + "<mime-type>image/jpg</mime-type><size>33786</size></x><body"
-              + " encoded='UTF-8'>peanuts</body>"
-              + String.format(
-                  "<reply xmlns='urn:xmpp:reply:0' id='message-id-to-reply'"
-                      + " to='%s@muclight.carbonio'/>",
-                  roomId)
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hoped, true);
-      MockHttpResponse response;
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(fileMock.getUUID());
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        response =
-            dispatcher.post(
-                url(roomId),
-                fileMock.getFileBytes(),
-                Map.of(
-                    "Content-Type", "application/octet-stream",
-                    "fileName",
-                        "\\u0070\\u0065\\u0061\\u006e\\u0075\\u0074\\u0073\\u002e\\u006a\\u0070\\u0067",
-                    "mimeType", fileMock.getMimeType(),
-                    "Content-Length", String.valueOf(fileMock.getSize()),
-                    "description", "\\u0070\\u0065\\u0061\\u006e\\u0075\\u0074\\u0073",
-                    "messageId", "the-xmpp-message-id",
-                    "replyId", "message-id-to-reply"),
-                user1Token);
-      }
+      integrationTestUtils.generateAndSaveFileMetadata(
+          UUID.randomUUID(),
+          "user1 attachment 1",
+          "image/png",
+          FileMetadataType.ATTACHMENT,
+          user1Id,
+          room1Id);
+      FileMetadata file2 =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              UUID.randomUUID(),
+              "user2 attachment",
+              "image/png",
+              FileMetadataType.ATTACHMENT,
+              user2Id,
+              room1Id);
+      integrationTestUtils.generateAndSaveFileMetadata(
+          UUID.randomUUID(),
+          "user1 attachment 2",
+          "image/png",
+          FileMetadataType.ATTACHMENT,
+          user1Id,
+          room1Id);
 
-      assertEquals(201, response.getStatus());
+      MockHttpResponse response = dispatcher.get(url(room1Id) + "?userId=" + user2Id, user1Token);
 
-      IdDto id = objectMapper.readValue(response.getContentAsString(), IdDto.class);
-
-      assertTrue(
-          integrationTestUtils
-              .getFileMetadataByRoomIdAndType(roomId, FileMetadataType.ATTACHMENT)
-              .stream()
-              .anyMatch(attach -> attach.getId().equals(id.getId().toString())));
+      assertEquals(200, response.getStatus());
+      AttachmentsPaginationDto result =
+          objectMapper.readValue(response.getContentAsString(), new TypeReference<>() {});
+      assertEquals(1, result.getAttachments().size());
+      assertEquals(1L, result.getTotal());
+      assertEquals(file2.getId(), result.getAttachments().get(0).getId().toString());
     }
 
     @Test
-    @DisplayName(
-        "Given a room identifier and an attachment, correctly inserts the attachment with an area")
-    void insertAttachment_testOkWithArea() throws Exception {
-      UUID roomId = UUID.randomUUID();
+    @DisplayName("Given an exact mimeType filter, returns only matching attachments")
+    void listRoomAttachmentInfo_filterByExactMimeType() throws Exception {
+      UUID room1Id = UUID.randomUUID();
       integrationTestUtils.generateAndSaveRoom(
-          roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id, user3Id));
-      FileMock fileMock = MockedFiles.get(MockedFileType.PEANUTS_IMAGE);
-      storageMockServer.mockUpload(
-          fileMock,
-          new StorageMockServer.UploadResponse()
-              .digest("")
-              .digestAlgorithm("")
-              .size(fileMock.getSize()),
-          true);
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id, user3Id));
 
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' id='the-xmpp-message-id'"
-                      + " to='%s@muclight.carbonio' type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>attachmentAdded</operation>"
-              + "<attachment-id>"
-              + fileMock.getId()
-              + "</attachment-id><filename"
-              + " encoded='UTF-8'>peanuts.jpg</filename>"
-              + "<mime-type>image/jpg</mime-type><size>33786</size><area>15x20</area></x><body/>"
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hoped, true);
-
-      MockHttpResponse response;
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(fileMock.getUUID());
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        response =
-            dispatcher.post(
-                url(roomId),
-                fileMock.getFileBytes(),
-                Map.of(
-                    "Content-Type",
-                    "application/octet-stream",
-                    "fileName",
-                    "\\u0070\\u0065\\u0061\\u006e\\u0075\\u0074\\u0073\\u002e\\u006a\\u0070\\u0067",
-                    "mimeType",
-                    fileMock.getMimeType(),
-                    "Content-Length",
-                    String.valueOf(fileMock.getSize()),
-                    "messageId",
-                    "the-xmpp-message-id",
-                    "area",
-                    "15x20"),
-                user1Token);
-      }
-
-      assertEquals(201, response.getStatus());
-
-      IdDto id = objectMapper.readValue(response.getContentAsString(), IdDto.class);
-
-      assertTrue(
-          integrationTestUtils
-              .getFileMetadataByRoomIdAndType(roomId, FileMetadataType.ATTACHMENT)
-              .stream()
-              .anyMatch(attach -> attach.getId().equals(id.getId().toString())));
-    }
-
-    @Test
-    @DisplayName(
-        "Given a room identifier and an attachment, if the area has a wrong format return a status"
-            + " code 400")
-    void insertAttachment_testErrorWithAreaWrongFormat() throws Exception {
-      UUID roomId = UUID.randomUUID();
-      integrationTestUtils.generateAndSaveRoom(
-          roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id, user3Id));
-      FileMock fileMock = MockedFiles.get(MockedFileType.PEANUTS_IMAGE);
-
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' id='the-xmpp-message-id'"
-                      + " to='%s@muclight.carbonio' type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>attachmentAdded</operation>"
-              + "<attachment-id>"
-              + fileMock.getId()
-              + "</attachment-id><filename"
-              + " encoded='UTF-8'>\\\\u0070\\\\u0065\\\\u0061\\\\u006e\\\\u0075\\\\u0074\\\\u0073\\\\u002e\\\\u006a\\\\u0070\\\\u0067</filename>"
-              + "<mime-type>image/jpg</mime-type><size>33786</size><area>wrong_format</area></x>"
-              + "<body/></message>";
-      mongooseImMockServer.mockSendStanza(hoped, true);
-
-      MockHttpResponse response;
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(fileMock.getUUID());
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        response =
-            dispatcher.post(
-                url(roomId),
-                fileMock.getFileBytes(),
-                Map.of(
-                    "Content-Type", "application/octet-stream",
-                    "fileName", Base64.getEncoder().encodeToString(fileMock.getName().getBytes()),
-                    "mimeType", fileMock.getMimeType(),
-                    "messageId", "the-xmpp-message-id",
-                    "area", "wrong_format"),
-                user1Token);
-      }
-
-      assertEquals(400, response.getStatus());
-      assertEquals(0, response.getOutput().length);
-    }
-
-    @Test
-    @DisplayName(
-        "Given a room identifier and an attachment, if there isn't an authenticated user returns a"
-            + " status code 401")
-    void insertAttachment_testErrorUnauthenticatedUser() throws Exception {
-      FileMock fileMock = MockedFiles.get(MockedFileType.PEANUTS_IMAGE);
-      MockHttpResponse response =
-          dispatcher.post(
-              url(UUID.randomUUID()),
-              fileMock.getFileBytes(),
-              Map.of(
-                  "Content-Type",
-                  "application/octet-stream",
-                  "fileName",
-                  "\\u0070\\u0065\\u0061\\u006e\\u0075\\u0074\\u0073\\u002e\\u006a\\u0070\\u0067",
-                  "mimeType",
-                  fileMock.getMimeType(),
-                  "Content-Length",
-                  String.valueOf(fileMock.getSize())),
-              null);
-      assertEquals(401, response.getStatus());
-      assertEquals(0, response.getOutput().length);
-    }
-
-    @Test
-    @DisplayName(
-        "Given a room identifier and an attachment, if authenticated isn't a room member returns a"
-            + " status code 403")
-    void insertAttachment_testErrorAuthenticatedUserNotRoomMember() throws Exception {
-      UUID roomId = UUID.randomUUID();
-      integrationTestUtils.generateAndSaveRoom(
-          roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id));
-      FileMock fileMock = MockedFiles.get(MockedFileType.PEANUTS_IMAGE);
+      FileMetadata pdfFile =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              UUID.randomUUID(),
+              "document",
+              "application/pdf",
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room1Id);
+      integrationTestUtils.generateAndSaveFileMetadata(
+          UUID.randomUUID(), "image", "image/png", FileMetadataType.ATTACHMENT, user1Id, room1Id);
 
       MockHttpResponse response =
-          dispatcher.post(
-              url(roomId),
-              fileMock.getFileBytes(),
-              Map.of(
-                  "Content-Type",
-                  "application/octet-stream",
-                  "fileName",
-                  "\\u0070\\u0065\\u0061\\u006e\\u0075\\u0074\\u0073\\u002e\\u006a\\u0070\\u0067",
-                  "mimeType",
-                  fileMock.getMimeType(),
-                  "Content-Length",
-                  String.valueOf(fileMock.getSize())),
-              user3Token);
+          dispatcher.get(url(room1Id) + "?mimeType=application%2Fpdf", user1Token);
 
-      assertEquals(403, response.getStatus());
-      assertEquals(0, response.getOutput().length);
+      assertEquals(200, response.getStatus());
+      AttachmentsPaginationDto result =
+          objectMapper.readValue(response.getContentAsString(), new TypeReference<>() {});
+      assertEquals(1, result.getAttachments().size());
+      assertEquals(pdfFile.getId(), result.getAttachments().get(0).getId().toString());
+    }
+
+    @Test
+    @DisplayName("Given a mimeType prefix filter ending with '/', returns all matching attachments")
+    void listRoomAttachmentInfo_filterByMimeTypePrefix() throws Exception {
+      UUID room1Id = UUID.randomUUID();
+      integrationTestUtils.generateAndSaveRoom(
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id, user3Id));
+
+      FileMetadata imagePng =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              UUID.randomUUID(),
+              "image png",
+              "image/png",
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room1Id);
+      FileMetadata imageJpeg =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              UUID.randomUUID(),
+              "image jpeg",
+              "image/jpeg",
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room1Id);
+      integrationTestUtils.generateAndSaveFileMetadata(
+          UUID.randomUUID(),
+          "pdf doc",
+          "application/pdf",
+          FileMetadataType.ATTACHMENT,
+          user1Id,
+          room1Id);
+
+      MockHttpResponse response = dispatcher.get(url(room1Id) + "?mimeType=image%2F", user1Token);
+
+      assertEquals(200, response.getStatus());
+      AttachmentsPaginationDto result =
+          objectMapper.readValue(response.getContentAsString(), new TypeReference<>() {});
+      assertEquals(2, result.getAttachments().size());
+      assertEquals(2L, result.getTotal());
+      assertTrue(
+          result.getAttachments().stream()
+              .map(a -> a.getId().toString())
+              .toList()
+              .containsAll(List.of(imagePng.getId(), imageJpeg.getId())));
+    }
+
+    @Test
+    @DisplayName("Given timestamp range filters, returns only in-range attachments")
+    void listRoomAttachmentInfo_filterByTimestampRange() throws Exception {
+      UUID room1Id = UUID.randomUUID();
+      integrationTestUtils.generateAndSaveRoom(
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id, user3Id));
+
+      FileMetadata oldFile =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              UUID.randomUUID(),
+              "old file",
+              "image/png",
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room1Id);
+      integrationTestUtils.setFileTime(
+          oldFile.getId(), OffsetDateTime.parse("2021-01-01T00:00:00Z"));
+
+      FileMetadata inRangeFile =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              UUID.randomUUID(),
+              "in-range file",
+              "image/png",
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room1Id);
+      integrationTestUtils.setFileTime(
+          inRangeFile.getId(), OffsetDateTime.parse("2022-06-15T00:00:00Z"));
+
+      integrationTestUtils.generateAndSaveFileMetadata(
+          UUID.randomUUID(),
+          "new file",
+          "image/png",
+          FileMetadataType.ATTACHMENT,
+          user1Id,
+          room1Id);
+
+      MockHttpResponse response =
+          dispatcher.get(
+              url(room1Id)
+                  + "?createdAfter=2022-01-01T00:00:00Z&createdBefore=2023-01-01T00:00:00Z",
+              user1Token);
+
+      assertEquals(200, response.getStatus());
+      AttachmentsPaginationDto result =
+          objectMapper.readValue(response.getContentAsString(), new TypeReference<>() {});
+      assertEquals(1, result.getAttachments().size());
+      assertEquals(inRangeFile.getId(), result.getAttachments().get(0).getId().toString());
+    }
+
+    @Test
+    @DisplayName("Given size range filters, returns only attachments within the size range")
+    void listRoomAttachmentInfo_filterByMinAndMaxSize() throws Exception {
+      UUID room1Id = UUID.randomUUID();
+      integrationTestUtils.generateAndSaveRoom(
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id, user3Id));
+
+      fileMetadataRepository.save(
+          FileMetadata.create()
+              .id(UUID.randomUUID().toString())
+              .name("small file")
+              .originalSize(100L)
+              .mimeType("image/png")
+              .type(FileMetadataType.ATTACHMENT)
+              .userId(user1Id.toString())
+              .roomId(room1Id.toString()));
+      FileMetadata mediumFile =
+          fileMetadataRepository.save(
+              FileMetadata.create()
+                  .id(UUID.randomUUID().toString())
+                  .name("medium file")
+                  .originalSize(5000L)
+                  .mimeType("image/png")
+                  .type(FileMetadataType.ATTACHMENT)
+                  .userId(user1Id.toString())
+                  .roomId(room1Id.toString()));
+      fileMetadataRepository.save(
+          FileMetadata.create()
+              .id(UUID.randomUUID().toString())
+              .name("large file")
+              .originalSize(100000L)
+              .mimeType("image/png")
+              .type(FileMetadataType.ATTACHMENT)
+              .userId(user1Id.toString())
+              .roomId(room1Id.toString()));
+
+      MockHttpResponse response =
+          dispatcher.get(url(room1Id) + "?minSize=500&maxSize=10000", user1Token);
+
+      assertEquals(200, response.getStatus());
+      AttachmentsPaginationDto result =
+          objectMapper.readValue(response.getContentAsString(), new TypeReference<>() {});
+      assertEquals(1, result.getAttachments().size());
+      assertEquals(mediumFile.getId(), result.getAttachments().get(0).getId().toString());
+    }
+
+    @Test
+    @DisplayName(
+        "Given sortBy=size and order=desc, returns attachments sorted by size descending"
+            + " with correct pagination cursor")
+    void listRoomAttachmentInfo_sortBySizeDescWithPagination() throws Exception {
+      UUID room1Id = UUID.randomUUID();
+      integrationTestUtils.generateAndSaveRoom(
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id, user3Id));
+
+      FileMetadata largeFile =
+          fileMetadataRepository.save(
+              FileMetadata.create()
+                  .id(UUID.fromString("c1000000-0000-0000-0000-000000000001").toString())
+                  .name("large file")
+                  .originalSize(10000L)
+                  .mimeType("image/png")
+                  .type(FileMetadataType.ATTACHMENT)
+                  .userId(user1Id.toString())
+                  .roomId(room1Id.toString()));
+      FileMetadata mediumFile =
+          fileMetadataRepository.save(
+              FileMetadata.create()
+                  .id(UUID.fromString("b1000000-0000-0000-0000-000000000001").toString())
+                  .name("medium file")
+                  .originalSize(5000L)
+                  .mimeType("image/png")
+                  .type(FileMetadataType.ATTACHMENT)
+                  .userId(user1Id.toString())
+                  .roomId(room1Id.toString()));
+      FileMetadata smallFile =
+          fileMetadataRepository.save(
+              FileMetadata.create()
+                  .id(UUID.fromString("a1000000-0000-0000-0000-000000000001").toString())
+                  .name("small file")
+                  .originalSize(100L)
+                  .mimeType("image/png")
+                  .type(FileMetadataType.ATTACHMENT)
+                  .userId(user1Id.toString())
+                  .roomId(room1Id.toString()));
+
+      MockHttpResponse response1 =
+          dispatcher.get(url(room1Id) + "?limit=2&sortBy=size&order=desc", user1Token);
+
+      assertEquals(200, response1.getStatus());
+      AttachmentsPaginationDto page1 =
+          objectMapper.readValue(response1.getContentAsString(), new TypeReference<>() {});
+      assertEquals(2, page1.getAttachments().size());
+      assertEquals(
+          List.of(largeFile.getId(), mediumFile.getId()),
+          page1.getAttachments().stream().map(a -> a.getId().toString()).toList());
+      assertNotNull(page1.getCursor());
+
+      MockHttpResponse response2 =
+          dispatcher.get(
+              url(room1Id) + "?limit=2&sortBy=size&order=desc&cursor=" + page1.getCursor(),
+              user1Token);
+
+      assertEquals(200, response2.getStatus());
+      AttachmentsPaginationDto page2 =
+          objectMapper.readValue(response2.getContentAsString(), new TypeReference<>() {});
+      assertEquals(1, page2.getAttachments().size());
+      assertEquals(smallFile.getId(), page2.getAttachments().get(0).getId().toString());
+      assertNull(page2.getCursor());
+    }
+
+    @Test
+    @DisplayName(
+        "Given sortBy=created_at, returns attachments sorted by creation date in the requested"
+            + " order")
+    void listRoomAttachmentInfo_sortByCreatedAt() throws Exception {
+      UUID room1Id = UUID.randomUUID();
+      integrationTestUtils.generateAndSaveRoom(
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id, user3Id));
+
+      FileMetadata oldestFile =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              UUID.randomUUID(),
+              "oldest file",
+              "image/png",
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room1Id);
+      integrationTestUtils.setFileTime(
+          oldestFile.getId(), OffsetDateTime.parse("2021-01-01T00:00:00Z"));
+
+      FileMetadata middleFile =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              UUID.randomUUID(),
+              "middle file",
+              "image/png",
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room1Id);
+      integrationTestUtils.setFileTime(
+          middleFile.getId(), OffsetDateTime.parse("2022-06-15T00:00:00Z"));
+
+      FileMetadata newestFile =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              UUID.randomUUID(),
+              "newest file",
+              "image/png",
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room1Id);
+      integrationTestUtils.setFileTime(
+          newestFile.getId(), OffsetDateTime.parse("2023-12-31T00:00:00Z"));
+
+      MockHttpResponse ascResponse =
+          dispatcher.get(url(room1Id) + "?sortBy=created_at&order=asc", user1Token);
+      assertEquals(200, ascResponse.getStatus());
+      AttachmentsPaginationDto ascResult =
+          objectMapper.readValue(ascResponse.getContentAsString(), new TypeReference<>() {});
+      assertEquals(3, ascResult.getAttachments().size());
+      assertEquals(
+          List.of(oldestFile.getId(), middleFile.getId(), newestFile.getId()),
+          ascResult.getAttachments().stream().map(a -> a.getId().toString()).toList());
+
+      MockHttpResponse descResponse =
+          dispatcher.get(url(room1Id) + "?sortBy=created_at&order=desc", user1Token);
+      assertEquals(200, descResponse.getStatus());
+      AttachmentsPaginationDto descResult =
+          objectMapper.readValue(descResponse.getContentAsString(), new TypeReference<>() {});
+      assertEquals(3, descResult.getAttachments().size());
+      assertEquals(
+          List.of(newestFile.getId(), middleFile.getId(), oldestFile.getId()),
+          descResult.getAttachments().stream().map(a -> a.getId().toString()).toList());
     }
   }
 
@@ -4071,20 +3725,6 @@ public class RoomsApiIT {
       integrationTestUtils.generateAndSaveRoom(
           roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id, user3Id));
       FileMock fileMock = MockedFiles.get(MockedFileType.PEANUTS_IMAGE);
-
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>attachmentAdded</operation>"
-              + "<attachment-id>"
-              + fileMock.getId()
-              + "</attachment-id><filename"
-              + " encoded='UTF-8'>peanuts.jpg</filename>"
-              + "<mime-type>image/jpg</mime-type><size>33786</size></x><body/></message>";
-      mongooseImMockServer.mockSendStanza(hoped, true);
       storageMockServer.mockUpload(
           fileMock,
           new StorageMockServer.UploadResponse()
@@ -4096,19 +3736,19 @@ public class RoomsApiIT {
       MockHttpResponse response;
       try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
         uuid.when(UUID::randomUUID).thenReturn(fileMock.getUUID());
+        uuid.when(() -> UUID.fromString(fileMock.getUUID().toString()))
+            .thenReturn(fileMock.getUUID());
         uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
         uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
         response =
-            dispatcher.putMultipart(
+            dispatcher.postMultipart(
                 url(roomId),
                 fileMock.getFileBytes(),
                 Map.of(
                     "mimeType",
                     fileMock.getMimeType(),
                     "contentLength",
-                    String.valueOf(fileMock.getSize()),
-                    "messageId",
-                    ""),
+                    String.valueOf(fileMock.getSize())),
                 StringFormatUtils.encodeToUtf8(fileMock.getName()),
                 ContentType.parse(fileMock.getMimeType()),
                 user1Token);
@@ -4116,13 +3756,15 @@ public class RoomsApiIT {
 
       assertEquals(201, response.getStatus());
 
-      IdDto id = objectMapper.readValue(response.getContentAsString(), IdDto.class);
+      MessageDto attachmentMessage =
+          objectMapper.readValue(response.getContentAsString(), MessageDto.class);
 
       assertTrue(
           integrationTestUtils
               .getFileMetadataByRoomIdAndType(roomId, FileMetadataType.ATTACHMENT)
               .stream()
-              .anyMatch(attach -> attach.getId().equals(id.getId().toString())));
+              .anyMatch(
+                  attach -> attach.getId().equals(attachmentMessage.getAttachmentId().toString())));
     }
 
     @Test
@@ -4134,22 +3776,6 @@ public class RoomsApiIT {
       integrationTestUtils.generateAndSaveRoom(
           roomId, RoomTypeDto.GROUP, "room", List.of(user1Id, user2Id, user3Id));
       FileMock fileMock = MockedFiles.get(MockedFileType.PEANUTS_IMAGE);
-
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' id='the-xmpp-message-id'"
-                      + " to='%s@muclight.carbonio' type='groupchat'>",
-                  user1Id, roomId)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>attachmentAdded</operation>"
-              + "<attachment-id>"
-              + fileMock.getId()
-              + "</attachment-id><filename"
-              + " encoded='UTF-8'>peanuts.jpg</filename>"
-              + "<mime-type>image/jpg</mime-type><size>33786</size></x><body"
-              + " encoded='UTF-8'>peanuts</body>"
-              + "</message>";
-      mongooseImMockServer.mockSendStanza(hoped, true);
       storageMockServer.mockUpload(
           fileMock,
           new StorageMockServer.UploadResponse()
@@ -4161,10 +3787,12 @@ public class RoomsApiIT {
       MockHttpResponse response;
       try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
         uuid.when(UUID::randomUUID).thenReturn(fileMock.getUUID());
+        uuid.when(() -> UUID.fromString(fileMock.getUUID().toString()))
+            .thenReturn(fileMock.getUUID());
         uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
         uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
         response =
-            dispatcher.putMultipart(
+            dispatcher.postMultipart(
                 url(roomId),
                 fileMock.getFileBytes(),
                 Map.of(
@@ -4173,11 +3801,7 @@ public class RoomsApiIT {
                     "mimeType",
                     fileMock.getMimeType(),
                     "contentLength",
-                    String.valueOf(fileMock.getSize()),
-                    "messageId",
-                    "the-xmpp-message-id",
-                    "replyId",
-                    ""),
+                    String.valueOf(fileMock.getSize())),
                 StringFormatUtils.encodeToUtf8(fileMock.getName()),
                 ContentType.parse(fileMock.getMimeType()),
                 user1Token);
@@ -4185,13 +3809,15 @@ public class RoomsApiIT {
 
       assertEquals(201, response.getStatus());
 
-      IdDto id = objectMapper.readValue(response.getContentAsString(), IdDto.class);
+      MessageDto attachmentMessage =
+          objectMapper.readValue(response.getContentAsString(), MessageDto.class);
 
       assertTrue(
           integrationTestUtils
               .getFileMetadataByRoomIdAndType(roomId, FileMetadataType.ATTACHMENT)
               .stream()
-              .anyMatch(attach -> attach.getId().equals(id.getId().toString())));
+              .anyMatch(
+                  attach -> attach.getId().equals(attachmentMessage.getAttachmentId().toString())));
     }
   }
 
@@ -4212,7 +3838,7 @@ public class RoomsApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(roomId.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -4281,7 +3907,7 @@ public class RoomsApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(roomId.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -4304,7 +3930,7 @@ public class RoomsApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(roomId.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -4340,408 +3966,135 @@ public class RoomsApiIT {
   }
 
   @Nested
-  @DisplayName("Forward Messages tests")
-  class ForwardMessagesTests {
+  @DisplayName("Bulk delete room attachments tests")
+  class BulkDeleteRoomAttachmentsTests {
 
     private String url(UUID roomId) {
-      return String.format("/rooms/%s/forward", roomId);
+      return String.format("/rooms/%s/attachments", roomId);
     }
 
     @Test
-    @DisplayName("Forwards a text message")
-    void forwardMessages_textMessage() throws Exception {
-      UUID roomId = UUID.fromString("26c15cd7-619d-4cbd-a221-486efb1bfc9d");
-      integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(roomId.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("name")
-              .description("description"),
-          List.of(
-              RoomMemberField.create().id(user1Id).owner(true),
-              RoomMemberField.create().id(user2Id),
-              RoomMemberField.create().id(user3Id)));
-
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<body/><forwarded xmlns='urn:xmpp:forward:0' count='1'><delay"
-              + " xmlns='urn:xmpp:delay' stamp='2023-01-01T00:00:00Z'/><message from='sender-id'"
-              + " to='recipient-id' type='groupchat'><body"
-              + " encoded='UTF-8'>to forward</body>"
-              + "</message></forwarded></message>";
-
-      mongooseImMockServer.mockSendStanza(hoped, true);
-
-      String messageToForward =
-          "<message xmlns=\"jabber:client\" from=\"sender-id\" to=\"recipient-id\""
-              + " type=\"groupchat\"><body>to forward</body></message>";
-      ForwardMessageDto forwardMessageDto =
-          ForwardMessageDto.create()
-              .originalMessage(messageToForward)
-              .originalMessageSentAt(OffsetDateTime.parse("2023-01-01T00:00:00Z"));
-      MockHttpResponse response =
-          dispatcher.post(
-              url(roomId), objectMapper.writeValueAsString(List.of(forwardMessageDto)), user1Token);
-      assertNotNull(response);
-      assertEquals(204, response.getStatus());
-    }
-
-    @Test
-    @DisplayName("Forwards a message describing an attachment")
-    void forwardMessages_attachmentMessage() throws Exception {
+    @DisplayName("Room member bulk deletes their own attachments in the room, returns 200")
+    void bulkDeleteRoomAttachments_testOk() throws Exception {
       UUID room1Id = UUID.randomUUID();
-      UUID room2Id = UUID.randomUUID();
-      UUID attach1Id = UUID.randomUUID();
-      UUID attach2Id = UUID.randomUUID();
-
       integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("group1")
-              .description("group one"),
-          List.of(
-              RoomMemberField.create().id(user1Id).owner(true),
-              RoomMemberField.create().id(user2Id)));
-      integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(room2Id.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("group2")
-              .description("group two"),
-          List.of(
-              RoomMemberField.create().id(user1Id),
-              RoomMemberField.create().id(user3Id).owner(true),
-              RoomMemberField.create().id(user4Id)));
-      fileMetadataRepository.save(
-          FileMetadata.create()
-              .id(attach1Id.toString())
-              .name("filename")
-              .originalSize(1024L)
-              .mimeType("mimetype")
-              .type(FileMetadataType.ATTACHMENT)
-              .userId(user2Id.toString())
-              .roomId(room1Id.toString()));
-      storageMockServer.mockCopyFile(attach1Id.toString(), attach2Id.toString(), true);
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, room2Id)
-              + "<x xmlns='urn:xmpp:muclight:0#configuration'>"
-              + "<operation>attachmentAdded</operation>"
-              + String.format("<attachment-id>%s</attachment-id>", attach2Id)
-              + "<filename"
-              + " encoded='UTF-8'>filename</filename>"
-              + "<mime-type>mimetype</mime-type><size>1024</size></x><body/><forwarded"
-              + " xmlns='urn:xmpp:forward:0' count='1'><delay xmlns='urn:xmpp:delay'"
-              + " stamp='2023-01-01T00:00:00Z'/>"
-              + String.format(
-                  "<message from='%s@carbonio' to='%s@muclight.carbonio' type='groupchat'>",
-                  user2Id, room1Id)
-              + "<body/>"
-              + "</message>"
-              + "</forwarded>"
-              + "</message>";
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id));
+      FileMetadata file1 =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              MockedFiles.get(MockedFileType.PEANUTS_IMAGE),
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room1Id);
 
-      mongooseImMockServer.mockSendStanza(hoped, true);
+      // storages bulkDelete returns the FAILED (not-deleted) ids: empty => all deleted
+      storageMockServer.setBulkDeleteResponse(List.of(file1.getId()), List.of());
 
-      String messageToForward =
-          String.format(
-                  "<message xmlns=\"jabber:client\" from=\"%s@carbonio\""
-                      + " to=\"%s@muclight.carbonio\" type=\"groupchat\">",
-                  user2Id, room1Id)
-              + "<x xmlns=\"urn:xmpp:muclight:0#configuration\">"
-              + "<operation>attachmentAdded</operation>"
-              + String.format("<attachment-id>%s</attachment-id>", attach1Id)
-              + "<filename>filename</filename>"
-              + "<mime-type>mimetype</mime-type>"
-              + "<size>1024</size>"
-              + "</x><body/></message>";
-      ForwardMessageDto forwardMessageDto =
-          ForwardMessageDto.create()
-              .originalMessage(messageToForward)
-              .originalMessageSentAt(OffsetDateTime.parse("2023-01-01T00:00:00Z"));
+      String requestBody =
+          objectMapper.writeValueAsString(
+              BulkDeleteAttachmentsRequestDto.create()
+                  .attachmentIds(List.of(UUID.fromString(file1.getId()))));
 
-      MockHttpResponse response;
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(attach2Id);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        uuid.when(() -> UUID.fromString(user2Id.toString())).thenReturn(user2Id);
-        uuid.when(() -> UUID.fromString(user3Id.toString())).thenReturn(user3Id);
-        uuid.when(() -> UUID.fromString(user4Id.toString())).thenReturn(user4Id);
-        uuid.when(() -> UUID.fromString(room1Id.toString())).thenReturn(room1Id);
-        uuid.when(() -> UUID.fromString(room2Id.toString())).thenReturn(room2Id);
-        uuid.when(() -> UUID.fromString(attach1Id.toString())).thenReturn(attach1Id);
-        uuid.when(() -> UUID.fromString(attach2Id.toString())).thenReturn(attach2Id);
-        response =
-            dispatcher.post(
-                url(room2Id),
-                objectMapper.writeValueAsString(List.of(forwardMessageDto)),
-                user1Token);
-      }
+      MockHttpResponse response = dispatcher.delete(url(room1Id), requestBody, user1Token);
 
-      assertNotNull(response);
-      assertEquals(204, response.getStatus());
-      FileMetadata fileMetadata =
-          fileMetadataRepository.getById(attach2Id.toString()).orElseThrow();
-      assertEquals(room2Id.toString(), fileMetadata.getRoomId());
-      assertEquals("filename", fileMetadata.getName());
-      assertEquals("mimetype", fileMetadata.getMimeType());
-      assertEquals(1024, fileMetadata.getOriginalSize());
+      assertEquals(200, response.getStatus());
+      BulkDeleteAttachmentsResponseDto result =
+          objectMapper.readValue(
+              response.getContentAsString(), BulkDeleteAttachmentsResponseDto.class);
+      assertEquals(List.of(UUID.fromString(file1.getId())), result.getSuccessIds());
+      assertTrue(result.getFailedIds().isEmpty());
+      assertTrue(fileMetadataRepository.getById(file1.getId()).isEmpty());
     }
 
     @Test
-    @DisplayName("Forwards a text message with multiple lines")
-    void forwardMessages_textMessageWithMultipleLines() throws Exception {
-      UUID roomId = UUID.fromString("26c15cd7-619d-4cbd-a221-486efb1bfc9d");
-      integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(roomId.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("name")
-              .description("description"),
-          List.of(
-              RoomMemberField.create().id(user1Id).owner(true),
-              RoomMemberField.create().id(user2Id),
-              RoomMemberField.create().id(user3Id)));
-
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<body/><forwarded xmlns='urn:xmpp:forward:0' count='1'><delay"
-              + " xmlns='urn:xmpp:delay' stamp='2023-01-01T00:00:00Z'/><message from='sender-id'"
-              + " to='recipient-id' type='groupchat'><body"
-              + " encoded='UTF-8'>a\\n"
-              + "e\\n"
-              + "i\\n"
-              + "o\\n"
-              + "u\\n"
-              + "y</body>"
-              + "</message></forwarded></message>";
-
-      mongooseImMockServer.mockSendStanza(hoped, true);
-
-      String messageToForward =
-          "<message xmlns=\"jabber:client\" from=\"sender-id\" to=\"recipient-id\""
-              + " type=\"groupchat\"><body>a\n"
-              + "e\n"
-              + "i\n"
-              + "o\n"
-              + "u\n"
-              + "y</body></message>";
-      ForwardMessageDto forwardMessageDto =
-          ForwardMessageDto.create()
-              .originalMessage(messageToForward)
-              .originalMessageSentAt(OffsetDateTime.parse("2023-01-01T00:00:00Z"));
-      MockHttpResponse response =
-          dispatcher.post(
-              url(roomId), objectMapper.writeValueAsString(List.of(forwardMessageDto)), user1Token);
-      assertNotNull(response);
-      assertEquals(204, response.getStatus());
-    }
-
-    @Test
-    @DisplayName("Forwards a text message with special characters")
-    void forwardMessages_textMessageWithSpecialCharacters() throws Exception {
-      UUID roomId = UUID.fromString("26c15cd7-619d-4cbd-a221-486efb1bfc9d");
-      integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(roomId.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("name")
-              .description("description"),
-          List.of(
-              RoomMemberField.create().id(user1Id).owner(true),
-              RoomMemberField.create().id(user2Id),
-              RoomMemberField.create().id(user3Id)));
-
-      String hoped =
-          String.format(
-                  "<message xmlns='jabber:client' from='%s@carbonio' to='%s@muclight.carbonio'"
-                      + " type='groupchat'>",
-                  user1Id, roomId)
-              + "<body/><forwarded xmlns='urn:xmpp:forward:0' count='1'><delay"
-              + " xmlns='urn:xmpp:delay' stamp='2023-01-01T00:00:00Z'/><message from='sender-id'"
-              + " to='recipient-id' type='groupchat'><body"
-              + " encoded='UTF-8'>àèéìòù&amp;</body>"
-              + "</message></forwarded></message>";
-
-      mongooseImMockServer.mockSendStanza(hoped, true);
-
-      String messageToForward =
-          "<message xmlns=\"jabber:client\" from=\"sender-id\" to=\"recipient-id\""
-              + " type=\"groupchat\"><body>àèéìòù&</body></message>";
-      ForwardMessageDto forwardMessageDto =
-          ForwardMessageDto.create()
-              .originalMessage(messageToForward)
-              .originalMessageSentAt(OffsetDateTime.parse("2023-01-01T00:00:00Z"));
-      MockHttpResponse response =
-          dispatcher.post(
-              url(roomId), objectMapper.writeValueAsString(List.of(forwardMessageDto)), user1Token);
-      assertNotNull(response);
-      assertEquals(204, response.getStatus());
-    }
-
-    @Test
-    @DisplayName(
-        "If the authenticated user is not a member of the attachment room to forward, correctly"
-            + " returns a status code 403")
-    void forwardMessages_userNotMemberOfAttachmentRoom() throws Exception {
+    @DisplayName("Non-member trying to bulk delete returns 403")
+    void bulkDeleteRoomAttachments_testNotMember() throws Exception {
       UUID room1Id = UUID.randomUUID();
-      UUID room2Id = UUID.randomUUID();
-      UUID attachId = UUID.randomUUID();
-
       integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("group1")
-              .description("group one"),
-          List.of(
-              RoomMemberField.create().id(user1Id).owner(true),
-              RoomMemberField.create().id(user2Id)));
-      integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(room2Id.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("group2")
-              .description("group two"),
-          List.of(
-              RoomMemberField.create().id(user1Id),
-              RoomMemberField.create().id(user3Id).owner(true),
-              RoomMemberField.create().id(user4Id)));
-      fileMetadataRepository.save(
-          FileMetadata.create()
-              .id(attachId.toString())
-              .name("filename")
-              .originalSize(1024L)
-              .mimeType("mimetype")
-              .type(FileMetadataType.ATTACHMENT)
-              .userId(user2Id.toString())
-              .roomId(room1Id.toString()));
-      String messageToForward =
-          String.format(
-                  "<message xmlns=\"jabber:client\" from=\"%s@carbonio\""
-                      + " to=\"%s@muclight.carbonio\" type=\"groupchat\">",
-                  user2Id, room1Id)
-              + "<x xmlns=\"urn:xmpp:muclight:0#configuration\">"
-              + "<operation>attachmentAdded</operation>"
-              + String.format("<attachment-id>%s</attachment-id>", attachId)
-              + "<filename>filename</filename>"
-              + "<mime-type>mimetype</mime-type>"
-              + "<size>1024</size>"
-              + "</x><body/></message>";
-      ForwardMessageDto forwardMessageDto =
-          ForwardMessageDto.create()
-              .originalMessage(messageToForward)
-              .originalMessageSentAt(OffsetDateTime.parse("2023-01-01T00:00:00Z"))
-              .description("this is my body !");
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id));
 
-      MockHttpResponse response =
-          dispatcher.post(
-              url(room2Id),
-              objectMapper.writeValueAsString(List.of(forwardMessageDto)),
-              user3Token);
+      String requestBody =
+          objectMapper.writeValueAsString(
+              BulkDeleteAttachmentsRequestDto.create().attachmentIds(List.of(UUID.randomUUID())));
 
-      assertNotNull(response);
+      MockHttpResponse response = dispatcher.delete(url(room1Id), requestBody, user3Token);
+
       assertEquals(403, response.getStatus());
     }
 
     @Test
-    @DisplayName("If the attachment to forward not exists, correctly returns a status code 404")
-    void forwardMessages_attachmentNotFound() throws Exception {
-      UUID roomId = UUID.randomUUID();
-
+    @DisplayName("Member trying to delete another user's attachment returns 403")
+    void bulkDeleteRoomAttachments_testNotOwner() throws Exception {
+      UUID room1Id = UUID.randomUUID();
       integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(roomId.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("group1")
-              .description("group one"),
-          List.of(
-              RoomMemberField.create().id(user1Id).owner(true),
-              RoomMemberField.create().id(user2Id)));
-      String messageToForward =
-          String.format(
-                  "<message xmlns=\"jabber:client\" from=\"%s@carbonio\""
-                      + " to=\"%s@muclight.carbonio\" type=\"groupchat\">",
-                  user2Id, roomId)
-              + "<x xmlns=\"urn:xmpp:muclight:0#configuration\">"
-              + "<operation>attachmentAdded</operation>"
-              + String.format("<attachment-id>%s</attachment-id>", UUID.randomUUID())
-              + "<filename>filename</filename>"
-              + "<mime-type>mimetype</mime-type>"
-              + "<size>1024</size>"
-              + "</x><body/></message>";
-      ForwardMessageDto forwardMessageDto =
-          ForwardMessageDto.create()
-              .originalMessage(messageToForward)
-              .originalMessageSentAt(OffsetDateTime.parse("2023-01-01T00:00:00Z"))
-              .description("this is my body !");
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id, user3Id));
+      FileMetadata file1 =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              MockedFiles.get(MockedFileType.PEANUTS_IMAGE),
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room1Id);
 
-      MockHttpResponse response =
-          dispatcher.post(
-              url(roomId), objectMapper.writeValueAsString(List.of(forwardMessageDto)), user1Token);
+      String requestBody =
+          objectMapper.writeValueAsString(
+              BulkDeleteAttachmentsRequestDto.create()
+                  .attachmentIds(List.of(UUID.fromString(file1.getId()))));
 
-      assertNotNull(response);
-      assertEquals(404, response.getStatus());
-    }
+      MockHttpResponse response = dispatcher.delete(url(room1Id), requestBody, user3Token);
 
-    @Test
-    @DisplayName(
-        "If the authenticated user is not a member of destination room, correctly returns a status"
-            + " code 403")
-    void forwardMessages_userNotMemberOfDestinationRoom() throws Exception {
-      UUID roomId = UUID.randomUUID();
-
-      integrationTestUtils.generateAndSaveRoom(
-          Room.create()
-              .id(roomId.toString())
-              .type(RoomTypeDto.GROUP)
-              .name("group")
-              .description("group"),
-          List.of(
-              RoomMemberField.create().id(user1Id).owner(true),
-              RoomMemberField.create().id(user2Id)));
-      String messageToForward =
-          "<message xmlns=\"jabber:client\" from=\"sender-id\" to=\"recipient-id\""
-              + " type=\"groupchat\"><body>this is the body of the message to forward!</body>"
-              + "</message>";
-      ForwardMessageDto forwardMessageDto =
-          ForwardMessageDto.create()
-              .originalMessage(messageToForward)
-              .originalMessageSentAt(OffsetDateTime.parse("2023-01-01T00:00:00Z"))
-              .description("this is my body !");
-
-      MockHttpResponse response =
-          dispatcher.post(
-              url(roomId), objectMapper.writeValueAsString(List.of(forwardMessageDto)), user3Token);
-
-      assertNotNull(response);
       assertEquals(403, response.getStatus());
     }
 
     @Test
-    @DisplayName("If the current user is not authenticated, correctly returns a status code 401")
-    void forwardMessages_userNotAuthenticated() throws Exception {
-      ForwardMessageDto forwardMessageDto =
-          ForwardMessageDto.create()
-              .originalMessage("<>")
-              .originalMessageSentAt(OffsetDateTime.parse("2023-01-01T00:00:00Z"))
-              .description("this is my body !");
+    @DisplayName("Bulk delete with a non-existent or inaccessible file id returns 403")
+    void bulkDeleteRoomAttachments_testFileNotFound() throws Exception {
+      UUID room1Id = UUID.randomUUID();
+      integrationTestUtils.generateAndSaveRoom(
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id));
 
-      MockHttpResponse response =
-          dispatcher.post(
-              url(UUID.randomUUID()),
-              objectMapper.writeValueAsString(List.of(forwardMessageDto)),
-              null);
-      assertNotNull(response);
+      String requestBody =
+          objectMapper.writeValueAsString(
+              BulkDeleteAttachmentsRequestDto.create().attachmentIds(List.of(UUID.randomUUID())));
+
+      MockHttpResponse response = dispatcher.delete(url(room1Id), requestBody, user1Token);
+
+      assertEquals(403, response.getStatus());
+    }
+
+    @Test
+    @DisplayName("Bulk delete with a file that belongs to a different room returns 403")
+    void bulkDeleteRoomAttachments_testFileNotInRoom() throws Exception {
+      UUID room1Id = UUID.randomUUID();
+      UUID room2Id = UUID.randomUUID();
+      integrationTestUtils.generateAndSaveRoom(
+          room1Id, RoomTypeDto.GROUP, "room1", List.of(user1Id, user2Id));
+      integrationTestUtils.generateAndSaveRoom(
+          room2Id, RoomTypeDto.GROUP, "room2", List.of(user1Id, user2Id));
+      FileMetadata file1 =
+          integrationTestUtils.generateAndSaveFileMetadata(
+              MockedFiles.get(MockedFileType.PEANUTS_IMAGE),
+              FileMetadataType.ATTACHMENT,
+              user1Id,
+              room2Id);
+
+      String requestBody =
+          objectMapper.writeValueAsString(
+              BulkDeleteAttachmentsRequestDto.create()
+                  .attachmentIds(List.of(UUID.fromString(file1.getId()))));
+
+      MockHttpResponse response = dispatcher.delete(url(room1Id), requestBody, user1Token);
+
+      assertEquals(403, response.getStatus());
+    }
+
+    @Test
+    @DisplayName("Unauthenticated request returns 401")
+    void bulkDeleteRoomAttachments_testUnauthenticated() throws Exception {
+      String requestBody =
+          objectMapper.writeValueAsString(
+              BulkDeleteAttachmentsRequestDto.create().attachmentIds(List.of(UUID.randomUUID())));
+
+      MockHttpResponse response = dispatcher.delete(url(UUID.randomUUID()), requestBody, null);
+
       assertEquals(401, response.getStatus());
     }
   }

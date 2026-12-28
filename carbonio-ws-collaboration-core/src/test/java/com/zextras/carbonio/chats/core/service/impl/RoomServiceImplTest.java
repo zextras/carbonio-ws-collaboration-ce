@@ -15,6 +15,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
@@ -23,23 +24,26 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zextras.carbonio.async.model.RoomCreated;
-import com.zextras.carbonio.async.model.RoomDeleted;
+import com.zextras.carbonio.async.model.RoomDescriptionChanged;
 import com.zextras.carbonio.async.model.RoomHistoryCleared;
 import com.zextras.carbonio.async.model.RoomMuted;
+import com.zextras.carbonio.async.model.RoomNameChanged;
 import com.zextras.carbonio.async.model.RoomPictureChanged;
 import com.zextras.carbonio.async.model.RoomPictureDeleted;
 import com.zextras.carbonio.async.model.RoomUnmuted;
-import com.zextras.carbonio.async.model.RoomUpdated;
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
 import com.zextras.carbonio.chats.core.data.entity.FileMetadata;
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
-import com.zextras.carbonio.chats.core.data.entity.ParticipantBuilder;
 import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.RoomUserSettings;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
+import com.zextras.carbonio.chats.core.data.entity.SystemEvent;
 import com.zextras.carbonio.chats.core.data.model.FileContentAndMetadata;
+import com.zextras.carbonio.chats.core.data.model.Membership;
 import com.zextras.carbonio.chats.core.data.type.FileMetadataType;
+import com.zextras.carbonio.chats.core.data.type.RoomType;
 import com.zextras.carbonio.chats.core.exception.BadRequestException;
 import com.zextras.carbonio.chats.core.exception.ChatsHttpException;
 import com.zextras.carbonio.chats.core.exception.ConflictException;
@@ -47,22 +51,22 @@ import com.zextras.carbonio.chats.core.exception.ForbiddenException;
 import com.zextras.carbonio.chats.core.exception.NotFoundException;
 import com.zextras.carbonio.chats.core.exception.StorageException;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.storage.StoragesService;
-import com.zextras.carbonio.chats.core.mapper.RoomMapper;
 import com.zextras.carbonio.chats.core.repository.FileMetadataRepository;
+import com.zextras.carbonio.chats.core.repository.MessageRepository;
 import com.zextras.carbonio.chats.core.repository.RoomRepository;
 import com.zextras.carbonio.chats.core.repository.RoomUserSettingsRepository;
+import com.zextras.carbonio.chats.core.repository.SubscriptionRepository;
+import com.zextras.carbonio.chats.core.repository.SystemEventRepository;
 import com.zextras.carbonio.chats.core.service.AttachmentService;
+import com.zextras.carbonio.chats.core.service.ChatMessageService;
 import com.zextras.carbonio.chats.core.service.MeetingService;
 import com.zextras.carbonio.chats.core.service.MembersService;
 import com.zextras.carbonio.chats.core.service.RoomService;
 import com.zextras.carbonio.chats.core.service.UserService;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
-import com.zextras.carbonio.chats.model.ForwardMessageDto;
 import com.zextras.carbonio.chats.model.MemberDto;
 import com.zextras.carbonio.chats.model.RoomCreationFieldsDto;
-import com.zextras.carbonio.chats.model.RoomDto;
 import com.zextras.carbonio.chats.model.RoomEditableFieldsDto;
 import com.zextras.carbonio.chats.model.RoomExtraFieldDto;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
@@ -77,6 +81,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -84,6 +89,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
@@ -93,42 +99,68 @@ class RoomServiceImplTest {
   private final RoomService roomService;
   private final AttachmentService attachmentService;
   private final RoomRepository roomRepository;
+  private final SubscriptionRepository subscriptionRepository;
   private final RoomUserSettingsRepository roomUserSettingsRepository;
   private final EventDispatcher eventDispatcher;
-  private final MessageDispatcher messageDispatcher;
   private final UserService userService;
   private final MembersService membersService;
   private final MeetingService meetingService;
   private final FileMetadataRepository fileMetadataRepository;
+  private final MessageRepository messageRepository;
+  private final SystemEventRepository systemEventRepository;
   private final StoragesService storagesService;
   private final Clock clock;
+  private final ChatMessageService chatMessageService;
 
-  public RoomServiceImplTest(RoomMapper roomMapper) {
+  public RoomServiceImplTest() {
     this.roomRepository = mock(RoomRepository.class);
+    this.subscriptionRepository = mock(SubscriptionRepository.class);
     this.roomUserSettingsRepository = mock(RoomUserSettingsRepository.class);
     this.fileMetadataRepository = mock(FileMetadataRepository.class);
+    this.messageRepository = mock(MessageRepository.class);
+    this.systemEventRepository = mock(SystemEventRepository.class);
     this.userService = mock(UserService.class);
     this.membersService = mock(MembersService.class);
     this.meetingService = mock(MeetingService.class);
     this.storagesService = mock(StoragesService.class);
     this.attachmentService = mock(AttachmentService.class);
     this.eventDispatcher = mock(EventDispatcher.class);
-    this.messageDispatcher = mock(MessageDispatcher.class);
     this.clock = mock(Clock.class);
+    this.chatMessageService = mock(ChatMessageService.class);
     this.roomService =
         new RoomServiceImpl(
             this.roomRepository,
             this.roomUserSettingsRepository,
             this.fileMetadataRepository,
+            this.messageRepository,
+            this.systemEventRepository,
+            new RoomAccessImpl(this.roomRepository, this.subscriptionRepository),
             this.userService,
             this.membersService,
             this.meetingService,
             this.storagesService,
             this.attachmentService,
             this.eventDispatcher,
-            this.messageDispatcher,
-            roomMapper,
-            this.clock);
+            this.chatMessageService,
+            new ObjectMapper(),
+            new SystemEventContentFactory(new ObjectMapper()));
+  }
+
+  private void insertIncreasesCreatedAt() {
+    AtomicInteger persistedLines = new AtomicInteger();
+    when(chatMessageService.insertSystemEvent(any(SystemEvent.class)))
+        .thenAnswer(
+            i ->
+                i.<SystemEvent>getArgument(0)
+                    .createdAt(
+                        OffsetDateTime.parse("2026-01-01T10:00:00Z")
+                            .plusNanos(1_000L * persistedLines.incrementAndGet())));
+  }
+
+  private List<SystemEvent> insertedSystemEvents(int expected) {
+    ArgumentCaptor<SystemEvent> captor = ArgumentCaptor.forClass(SystemEvent.class);
+    verify(chatMessageService, times(expected)).insertSystemEvent(captor.capture());
+    return captor.getAllValues();
   }
 
   private UUID user1Id;
@@ -173,7 +205,7 @@ class RoomServiceImplTest {
     roomGroup1 = Room.create();
     roomGroup1
         .id(roomGroup1Id.toString())
-        .type(RoomTypeDto.GROUP)
+        .type(RoomType.GROUP)
         .name("room1")
         .description("Room one")
         .subscriptions(
@@ -185,7 +217,7 @@ class RoomServiceImplTest {
     roomGroup2 = Room.create();
     roomGroup2
         .id(roomGroup2Id.toString())
-        .type(RoomTypeDto.GROUP)
+        .type(RoomType.GROUP)
         .name("room2")
         .description("Room two")
         .pictureUpdatedAt(OffsetDateTime.parse("2022-01-01T00:00:00Z"))
@@ -197,7 +229,7 @@ class RoomServiceImplTest {
     roomTemporary1 = Room.create();
     roomTemporary1
         .id(roomTemporary1Id.toString())
-        .type(RoomTypeDto.TEMPORARY)
+        .type(RoomType.TEMPORARY)
         .name("temporary1")
         .description("")
         .subscriptions(
@@ -206,7 +238,7 @@ class RoomServiceImplTest {
     roomTemporary2 = Room.create();
     roomTemporary2
         .id(roomTemporary2Id.toString())
-        .type(RoomTypeDto.TEMPORARY)
+        .type(RoomType.TEMPORARY)
         .name("temporary2")
         .description("")
         .subscriptions(
@@ -218,7 +250,7 @@ class RoomServiceImplTest {
     roomOneToOne1 = Room.create();
     roomOneToOne1
         .id(roomOneToOne1Id.toString())
-        .type(RoomTypeDto.ONE_TO_ONE)
+        .type(RoomType.ONE_TO_ONE)
         .name("")
         .description("")
         .subscriptions(
@@ -229,7 +261,7 @@ class RoomServiceImplTest {
     roomOneToOne2 = Room.create();
     roomOneToOne2
         .id(roomOneToOne2Id.toString())
-        .type(RoomTypeDto.ONE_TO_ONE)
+        .type(RoomType.ONE_TO_ONE)
         .name("")
         .description("")
         .subscriptions(
@@ -244,14 +276,15 @@ class RoomServiceImplTest {
   public void afterEach() {
     reset(
         roomRepository,
+        subscriptionRepository,
         roomUserSettingsRepository,
         userService,
         membersService,
         eventDispatcher,
-        messageDispatcher,
         fileMetadataRepository,
         storagesService,
-        meetingService);
+        meetingService,
+        chatMessageService);
   }
 
   @Nested
@@ -259,213 +292,110 @@ class RoomServiceImplTest {
   class GetRoomTests {
 
     @Test
-    @DisplayName(
-        "Returns all rooms without members or user settings of which the authenticated user is a"
-            + " member")
+    @DisplayName("Returns all rooms of which the authenticated user is a member without members")
     void getRooms_testOkBasicRooms() {
       when(roomRepository.getByUserId(user1Id.toString(), false))
           .thenReturn(Arrays.asList(roomGroup2, roomOneToOne1));
 
-      List<RoomDto> rooms = roomService.getRooms(null, UserPrincipal.create(user1Id));
+      List<Room> rooms = roomService.getRooms(null, UserPrincipal.create(user1Id));
 
       assertEquals(2, rooms.size());
-      assertEquals(roomGroup2Id.toString(), rooms.get(0).getId().toString());
-      assertEquals(RoomTypeDto.GROUP, rooms.get(0).getType());
-      assertEquals(roomOneToOne1Id.toString(), rooms.get(1).getId().toString());
-      assertEquals(RoomTypeDto.ONE_TO_ONE, rooms.get(1).getType());
-      assertNull(rooms.get(0).getMembers());
-      assertNull(rooms.get(1).getMembers());
-      assertNull(rooms.get(0).getUserSettings());
-      assertNull(rooms.get(1).getUserSettings());
-
+      assertEquals(roomGroup2Id.toString(), rooms.get(0).getId());
+      assertEquals(RoomType.GROUP, rooms.get(0).getType());
+      assertEquals(roomOneToOne1Id.toString(), rooms.get(1).getId());
+      assertEquals(RoomType.ONE_TO_ONE, rooms.get(1).getType());
       assertEquals(
           OffsetDateTime.parse("2022-01-01T00:00:00Z"), rooms.get(0).getPictureUpdatedAt());
       assertNull(rooms.get(1).getPictureUpdatedAt());
+      verify(roomRepository, times(1)).getByUserId(user1Id.toString(), false);
+      verifyNoInteractions(roomUserSettingsRepository);
     }
 
     @Test
-    @DisplayName(
-        "Returns all rooms with members and without user settings of which the authenticated user"
-            + " is a member")
+    @DisplayName("Requests the members of every room when the members extra field is set")
     void getRooms_testOkWithMembers() {
       when(roomRepository.getByUserId(user1Id.toString(), true))
           .thenReturn(Arrays.asList(roomGroup1, roomOneToOne1, roomTemporary1));
 
-      List<RoomDto> rooms =
+      List<Room> rooms =
           roomService.getRooms(List.of(RoomExtraFieldDto.MEMBERS), UserPrincipal.create(user1Id));
 
       assertEquals(3, rooms.size());
-      assertEquals(roomGroup1Id.toString(), rooms.get(0).getId().toString());
-      assertEquals(RoomTypeDto.GROUP, rooms.get(0).getType());
-      assertEquals(roomOneToOne1Id.toString(), rooms.get(1).getId().toString());
-      assertEquals(RoomTypeDto.ONE_TO_ONE, rooms.get(1).getType());
-      assertEquals(roomTemporary1Id.toString(), rooms.get(2).getId().toString());
-      assertEquals(RoomTypeDto.TEMPORARY, rooms.get(2).getType());
-      assertNotNull(rooms.get(0).getMembers());
-      assertNotNull(rooms.get(1).getMembers());
-      assertNotNull(rooms.get(2).getMembers());
-      assertNull(rooms.get(0).getUserSettings());
-      assertNull(rooms.get(1).getUserSettings());
-      assertNull(rooms.get(2).getUserSettings());
+      assertEquals(roomGroup1Id.toString(), rooms.get(0).getId());
+      assertEquals(RoomType.GROUP, rooms.get(0).getType());
+      assertEquals(roomOneToOne1Id.toString(), rooms.get(1).getId());
+      assertEquals(RoomType.ONE_TO_ONE, rooms.get(1).getType());
+      assertEquals(roomTemporary1Id.toString(), rooms.get(2).getId());
+      assertEquals(RoomType.TEMPORARY, rooms.get(2).getType());
+      assertNotNull(rooms.get(0).getSubscriptions());
+      assertNotNull(rooms.get(1).getSubscriptions());
+      assertNotNull(rooms.get(2).getSubscriptions());
+      verify(roomRepository, times(1)).getByUserId(user1Id.toString(), true);
+      verifyNoInteractions(roomUserSettingsRepository);
     }
 
     @Test
-    @DisplayName(
-        "Returns all rooms without members and with user settings of which the authenticated user"
-            + " is a member")
+    @DisplayName("The settings extra field alone does not request the members nor the settings")
     void getRooms_testOkWithSettings() {
       when(roomRepository.getByUserId(user1Id.toString(), false))
           .thenReturn(Arrays.asList(roomGroup1, roomOneToOne1));
-      when(roomUserSettingsRepository.getMapGroupedByUserId(user1Id.toString()))
-          .thenReturn(
-              Map.of(
-                  roomGroup1Id.toString(),
-                  RoomUserSettings.create(roomGroup1, user1Id.toString())
-                      .mutedUntil(OffsetDateTime.now())));
-      List<RoomDto> rooms =
+
+      List<Room> rooms =
           roomService.getRooms(List.of(RoomExtraFieldDto.SETTINGS), UserPrincipal.create(user1Id));
 
       assertEquals(2, rooms.size());
-      assertEquals(roomGroup1Id.toString(), rooms.get(0).getId().toString());
-      assertEquals(RoomTypeDto.GROUP, rooms.get(0).getType());
-      assertEquals(roomOneToOne1Id.toString(), rooms.get(1).getId().toString());
-      assertEquals(RoomTypeDto.ONE_TO_ONE, rooms.get(1).getType());
-      assertNull(rooms.get(0).getMembers());
-      assertNull(rooms.get(1).getMembers());
-      assertNotNull(rooms.get(0).getUserSettings());
-      assertNotNull(rooms.get(1).getUserSettings());
+      assertEquals(roomGroup1Id.toString(), rooms.get(0).getId());
+      assertEquals(RoomType.GROUP, rooms.get(0).getType());
+      assertEquals(roomOneToOne1Id.toString(), rooms.get(1).getId());
+      assertEquals(RoomType.ONE_TO_ONE, rooms.get(1).getType());
+      verify(roomRepository, times(1)).getByUserId(user1Id.toString(), false);
+      verifyNoInteractions(roomUserSettingsRepository);
     }
 
     @Test
-    @DisplayName("Returns all complete rooms of which the authenticated user is a member")
-    void getRooms_testOkCompleteRooms() {
+    @DisplayName("Returns the settings of the user for every room grouped by room identifier")
+    void getRoomsUserSettings_testOk() {
       UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      when(roomRepository.getByUserId(user1Id.toString(), true))
-          .thenReturn(Arrays.asList(roomGroup1, roomOneToOne1));
+      Map<String, RoomUserSettings> settings =
+          Map.of(
+              roomGroup1Id.toString(),
+              RoomUserSettings.create(roomGroup1, user1Id.toString())
+                  .mutedUntil(OffsetDateTime.now()));
       when(roomUserSettingsRepository.getMapGroupedByUserId(currentUser.getId()))
-          .thenReturn(
-              Map.of(
-                  roomGroup1Id.toString(),
-                  RoomUserSettings.create(roomGroup1, user1Id.toString())
-                      .mutedUntil(OffsetDateTime.now()),
-                  roomOneToOne1Id.toString(),
-                  RoomUserSettings.create(roomOneToOne1, user1Id.toString())));
-      List<RoomDto> rooms =
-          roomService.getRooms(
-              List.of(RoomExtraFieldDto.MEMBERS, RoomExtraFieldDto.SETTINGS), currentUser);
+          .thenReturn(settings);
 
-      assertEquals(2, rooms.size());
-      assertEquals(roomGroup1Id, rooms.get(0).getId());
-      assertEquals(RoomTypeDto.GROUP, rooms.get(0).getType());
-      assertEquals(roomOneToOne1Id, rooms.get(1).getId());
-      assertEquals(RoomTypeDto.ONE_TO_ONE, rooms.get(1).getType());
-
-      assertNotNull(rooms.get(0).getMembers());
-      assertNotNull(rooms.get(1).getMembers());
-      assertNotNull(rooms.get(0).getUserSettings());
-      assertNotNull(rooms.get(1).getUserSettings());
-      assertTrue(rooms.get(0).getUserSettings().isMuted());
-      assertFalse(rooms.get(1).getUserSettings().isMuted());
-      assertTrue(rooms.get(0).getUserSettings().isMuted());
-      assertFalse(rooms.get(1).getUserSettings().isMuted());
+      assertEquals(settings, roomService.getRoomsUserSettings(currentUser));
+      verify(roomUserSettingsRepository, times(1)).getMapGroupedByUserId(currentUser.getId());
     }
   }
 
   @Nested
-  @DisplayName("Get room by id tests")
-  class GetRoomByIdTests {
+  @DisplayName("Get room user settings tests")
+  class GetRoomUserSettingsTests {
 
     @Test
-    @DisplayName("Returns the required group room with all members and room user settings")
-    void getRoomById_groupTestOk() {
-      when(roomRepository.getById(roomGroup2Id.toString())).thenReturn(Optional.of(roomGroup2));
+    @DisplayName("Returns the settings of the user for the required room")
+    void getRoomUserSettings_testOk() {
+      RoomUserSettings settings =
+          RoomUserSettings.create(roomGroup2, user2Id.toString()).mutedUntil(OffsetDateTime.now());
       when(roomUserSettingsRepository.getByRoomIdAndUserId(
               roomGroup2Id.toString(), user2Id.toString()))
-          .thenReturn(
-              Optional.of(
-                  RoomUserSettings.create(roomGroup2, user2Id.toString())
-                      .mutedUntil(OffsetDateTime.now())));
-      RoomDto room = roomService.getRoomById(roomGroup2Id, UserPrincipal.create(user2Id));
+          .thenReturn(Optional.of(settings));
 
-      assertEquals(roomGroup2Id, room.getId());
-      assertEquals(2, room.getMembers().size());
-      assertTrue(room.getMembers().stream().anyMatch(member -> member.getUserId().equals(user2Id)));
-      assertTrue(room.getMembers().stream().anyMatch(member -> member.getUserId().equals(user3Id)));
-      assertNotNull(room.getUserSettings());
-      assertEquals(OffsetDateTime.parse("2022-01-01T00:00:00Z"), room.getPictureUpdatedAt());
-      assertTrue(room.getUserSettings().isMuted());
+      assertEquals(
+          Optional.of(settings),
+          roomService.getRoomUserSettings(roomGroup2Id, UserPrincipal.create(user2Id)));
     }
 
     @Test
-    @DisplayName(
-        "Returns the required room with no profile picture with all members and room user settings")
-    void getRoomById_testOkWithoutPicture() {
-      when(roomRepository.getById(roomOneToOne1Id.toString()))
-          .thenReturn(Optional.of(roomOneToOne1));
-      when(roomUserSettingsRepository.getByRoomIdAndUserId(
-              roomOneToOne1Id.toString(), user1Id.toString()))
-          .thenReturn(
-              Optional.of(
-                  RoomUserSettings.create(roomOneToOne1, user1Id.toString())
-                      .mutedUntil(OffsetDateTime.now())));
-      RoomDto room = roomService.getRoomById(roomOneToOne1Id, UserPrincipal.create(user1Id));
-
-      assertEquals(roomOneToOne1Id, room.getId());
-      assertEquals(2, room.getMembers().size());
-      assertTrue(room.getMembers().stream().anyMatch(member -> member.getUserId().equals(user1Id)));
-      assertNotNull(room.getUserSettings());
-      assertNull(room.getPictureUpdatedAt());
-      assertTrue(room.getUserSettings().isMuted());
-    }
-
-    @Test
-    @DisplayName(
-        "If the user didn't set anything, it correctly returns the required room with all members"
-            + " and default room user settings")
-    void getRoomById_testMemberWithoutSettings() {
-      when(roomRepository.getById(roomGroup2Id.toString())).thenReturn(Optional.of(roomGroup2));
+    @DisplayName("If the user didn't set anything, the room user settings are empty")
+    void getRoomUserSettings_testMemberWithoutSettings() {
       when(roomUserSettingsRepository.getByRoomIdAndUserId(
               roomGroup2Id.toString(), user2Id.toString()))
           .thenReturn(Optional.empty());
-      RoomDto room = roomService.getRoomById(roomGroup2Id, UserPrincipal.create(user2Id));
 
-      assertEquals(roomGroup2Id, room.getId());
-      assertEquals(2, room.getMembers().size());
-      assertTrue(room.getMembers().stream().anyMatch(member -> member.getUserId().equals(user2Id)));
-      assertNotNull(room.getUserSettings());
-      assertEquals(OffsetDateTime.parse("2022-01-01T00:00:00Z"), room.getPictureUpdatedAt());
-      assertFalse(room.getUserSettings().isMuted());
-    }
-
-    @Test
-    @DisplayName("If the room doesn't exist, it throws a 'not found' exception")
-    void getRoomById_testRoomNotExists() {
-      ChatsHttpException exception =
-          assertThrows(
-              NotFoundException.class,
-              () -> roomService.getRoomById(roomGroup2Id, UserPrincipal.create(user2Id)));
-
-      assertEquals(Status.NOT_FOUND.getStatusCode(), exception.getHttpStatusCode());
-      assertEquals(Status.NOT_FOUND.getReasonPhrase(), exception.getHttpStatusPhrase());
-      assertEquals(String.format("Not Found - Room '%s'", roomGroup2Id), exception.getMessage());
-    }
-
-    @Test
-    @DisplayName("If the authenticated user isn't a room member, it throws a 'forbidden' exception")
-    void getRoomById_testAuthenticatedUserIsNotARoomMember() {
-      when(roomRepository.getById(roomGroup2Id.toString())).thenReturn(Optional.of(roomGroup2));
-
-      ChatsHttpException exception =
-          assertThrows(
-              ForbiddenException.class,
-              () -> roomService.getRoomById(roomGroup2Id, UserPrincipal.create(user1Id)));
-
-      assertEquals(Status.FORBIDDEN.getStatusCode(), exception.getHttpStatusCode());
-      assertEquals(Status.FORBIDDEN.getReasonPhrase(), exception.getHttpStatusPhrase());
-      assertEquals(
-          String.format(
-              "Forbidden - User '%s' is not a member of room '%s'", user1Id, roomGroup2Id),
-          exception.getMessage());
+      assertTrue(
+          roomService.getRoomUserSettings(roomGroup2Id, UserPrincipal.create(user2Id)).isEmpty());
     }
   }
 
@@ -480,6 +410,7 @@ class RoomServiceImplTest {
       @Test
       @DisplayName("It creates the room and returns it")
       void createGroupRoom_testOk() {
+        insertIncreasesCreatedAt();
         UserPrincipal mockUserPrincipal = UserPrincipal.create(user1Id).queueId(UUID.randomUUID());
         when(userService.userExists(user2Id, mockUserPrincipal)).thenReturn(true);
         when(userService.userExists(user3Id, mockUserPrincipal)).thenReturn(true);
@@ -505,7 +436,7 @@ class RoomServiceImplTest {
                 .members(
                     List.of(
                         MemberDto.create().userId(user2Id), MemberDto.create().userId(user3Id)));
-        RoomDto room;
+        Room room;
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
           uuid.when(UUID::randomUUID).thenReturn(roomGroup1Id);
           uuid.when(() -> UUID.fromString(roomGroup1.getId())).thenReturn(roomGroup1Id);
@@ -516,41 +447,52 @@ class RoomServiceImplTest {
         }
         assertEquals(creationFields.getName(), room.getName());
         assertEquals(creationFields.getDescription(), room.getDescription());
-        assertEquals(creationFields.getType(), room.getType());
-        assertEquals(3, room.getMembers().size());
+        assertEquals(RoomType.valueOf(creationFields.getType().name()), room.getType());
+        assertEquals(3, room.getSubscriptions().size());
 
-        Optional<MemberDto> user1 =
-            room.getMembers().stream()
-                .filter(member -> member.getUserId().equals(user1Id))
+        Optional<Subscription> user1 =
+            room.getSubscriptions().stream()
+                .filter(member -> member.getUserId().equals(user1Id.toString()))
                 .findFirst();
         assertTrue(user1.isPresent());
         assertTrue(user1.get().isOwner());
-        Optional<MemberDto> user2 =
-            room.getMembers().stream()
-                .filter(member -> member.getUserId().equals(user2Id))
+        Optional<Subscription> user2 =
+            room.getSubscriptions().stream()
+                .filter(member -> member.getUserId().equals(user2Id.toString()))
                 .findFirst();
         assertTrue(user2.isPresent());
         assertFalse(user2.get().isOwner());
-        Optional<MemberDto> user3 =
-            room.getMembers().stream()
-                .filter(member -> member.getUserId().equals(user3Id))
+        Optional<Subscription> user3 =
+            room.getSubscriptions().stream()
+                .filter(member -> member.getUserId().equals(user3Id.toString()))
                 .findFirst();
         assertTrue(user3.isPresent());
         assertFalse(user3.get().isOwner());
+
+        ArgumentCaptor<SystemEvent> eventCaptor = ArgumentCaptor.forClass(SystemEvent.class);
+        verify(chatMessageService, times(3)).insertSystemEvent(eventCaptor.capture());
+        List<SystemEvent> events = eventCaptor.getAllValues();
+        assertEquals("ROOM_CREATED", events.get(0).getType());
+        assertEquals("MEMBER_ADDED", events.get(1).getType());
+        assertEquals("MEMBER_ADDED", events.get(2).getType());
+        verify(membersService).initRoomSubscriptions(any(), any(Room.class));
+        assertEquals(user1Id.toString(), events.get(0).getActorId());
+        assertEquals(user1Id.toString(), events.get(1).getActorId());
+        assertEquals(user1Id.toString(), events.get(2).getActorId());
+        assertEquals(
+            "{\"addedByUserId\":\"" + user1Id + "\",\"addedUserIds\":[\"" + user2Id + "\"]}",
+            events.get(1).getContent());
+        assertEquals(
+            "{\"addedByUserId\":\"" + user1Id + "\",\"addedUserIds\":[\"" + user3Id + "\"]}",
+            events.get(2).getContent());
+        assertTrue(events.get(0).getCreatedAt().isBefore(events.get(1).getCreatedAt()));
+        assertTrue(events.get(1).getCreatedAt().isBefore(events.get(2).getCreatedAt()));
 
         verify(eventDispatcher, times(1))
             .sendToUserExchange(
                 List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
                 RoomCreated.create().roomId(roomGroup1Id));
         verifyNoMoreInteractions(eventDispatcher);
-        verify(messageDispatcher, times(1))
-            .createRoom(
-                roomGroup1Id.toString(),
-                user1Id.toString(),
-                List.of(user2Id.toString(), user3Id.toString()),
-                true);
-        verify(messageDispatcher, times(0)).addUsersToContacts(anyString(), anyString());
-        verifyNoMoreInteractions(messageDispatcher);
       }
 
       @Test
@@ -588,7 +530,7 @@ class RoomServiceImplTest {
                     List.of(
                         MemberDto.create().userId(user2Id).owner(true),
                         MemberDto.create().userId(user3Id)));
-        RoomDto room;
+        Room room;
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
           uuid.when(UUID::randomUUID).thenReturn(roomGroup1Id);
           uuid.when(() -> UUID.fromString(roomGroup1.getId())).thenReturn(roomGroup1Id);
@@ -599,24 +541,24 @@ class RoomServiceImplTest {
         }
         assertEquals(creationFields.getName(), room.getName());
         assertEquals(creationFields.getDescription(), room.getDescription());
-        assertEquals(creationFields.getType(), room.getType());
-        assertEquals(3, room.getMembers().size());
+        assertEquals(RoomType.valueOf(creationFields.getType().name()), room.getType());
+        assertEquals(3, room.getSubscriptions().size());
 
-        Optional<MemberDto> user1 =
-            room.getMembers().stream()
-                .filter(member -> member.getUserId().equals(user1Id))
+        Optional<Subscription> user1 =
+            room.getSubscriptions().stream()
+                .filter(member -> member.getUserId().equals(user1Id.toString()))
                 .findFirst();
         assertTrue(user1.isPresent());
         assertTrue(user1.get().isOwner());
-        Optional<MemberDto> user2 =
-            room.getMembers().stream()
-                .filter(member -> member.getUserId().equals(user2Id))
+        Optional<Subscription> user2 =
+            room.getSubscriptions().stream()
+                .filter(member -> member.getUserId().equals(user2Id.toString()))
                 .findFirst();
         assertTrue(user2.isPresent());
         assertTrue(user2.get().isOwner());
-        Optional<MemberDto> user3 =
-            room.getMembers().stream()
-                .filter(member -> member.getUserId().equals(user3Id))
+        Optional<Subscription> user3 =
+            room.getSubscriptions().stream()
+                .filter(member -> member.getUserId().equals(user3Id.toString()))
                 .findFirst();
         assertTrue(user3.isPresent());
         assertFalse(user3.get().isOwner());
@@ -626,14 +568,6 @@ class RoomServiceImplTest {
                 List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
                 RoomCreated.create().roomId(roomGroup1Id));
         verifyNoMoreInteractions(eventDispatcher);
-        verify(messageDispatcher, times(1))
-            .createRoom(
-                roomGroup1Id.toString(),
-                user1Id.toString(),
-                List.of(user2Id.toString(), user3Id.toString()),
-                true);
-        verify(messageDispatcher, times(0)).addUsersToContacts(anyString(), anyString());
-        verifyNoMoreInteractions(messageDispatcher);
       }
 
       @Test
@@ -725,7 +659,7 @@ class RoomServiceImplTest {
                 .name("temporary1")
                 .description("")
                 .type(RoomTypeDto.TEMPORARY);
-        RoomDto room;
+        Room room;
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
           uuid.when(UUID::randomUUID).thenReturn(roomTemporary1Id);
           uuid.when(() -> UUID.fromString(roomTemporary1.getId())).thenReturn(roomTemporary1Id);
@@ -734,12 +668,12 @@ class RoomServiceImplTest {
         }
         assertEquals(creationFields.getName(), room.getName());
         assertEquals(creationFields.getDescription(), room.getDescription());
-        assertEquals(creationFields.getType(), room.getType());
-        assertEquals(1, room.getMembers().size());
+        assertEquals(RoomType.valueOf(creationFields.getType().name()), room.getType());
+        assertEquals(1, room.getSubscriptions().size());
 
-        Optional<MemberDto> user1 =
-            room.getMembers().stream()
-                .filter(member -> member.getUserId().equals(user1Id))
+        Optional<Subscription> user1 =
+            room.getSubscriptions().stream()
+                .filter(member -> member.getUserId().equals(user1Id.toString()))
                 .findFirst();
         assertTrue(user1.isPresent());
         assertTrue(user1.get().isOwner());
@@ -748,10 +682,6 @@ class RoomServiceImplTest {
             .sendToUserExchange(
                 List.of(user1Id.toString()), RoomCreated.create().roomId(roomTemporary1Id));
         verifyNoMoreInteractions(eventDispatcher);
-        verify(messageDispatcher, times(1))
-            .createRoom(roomTemporary1Id.toString(), user1Id.toString(), List.of(), true);
-        verify(messageDispatcher, times(0)).addUsersToContacts(anyString(), anyString());
-        verifyNoMoreInteractions(messageDispatcher);
       }
 
       @Test
@@ -781,8 +711,9 @@ class RoomServiceImplTest {
                 .type(RoomTypeDto.TEMPORARY)
                 .members(
                     List.of(
-                        MemberDto.create().userId(user2Id), MemberDto.create().userId(user3Id)));
-        RoomDto room;
+                        MemberDto.create().userId(user2Id).owner(true),
+                        MemberDto.create().userId(user3Id)));
+        Room room;
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
           uuid.when(UUID::randomUUID).thenReturn(roomTemporary2Id);
           uuid.when(() -> UUID.fromString(roomTemporary2.getId())).thenReturn(roomTemporary2Id);
@@ -793,24 +724,24 @@ class RoomServiceImplTest {
         }
         assertEquals(creationFields.getName(), room.getName());
         assertEquals(creationFields.getDescription(), room.getDescription());
-        assertEquals(creationFields.getType(), room.getType());
-        assertEquals(3, room.getMembers().size());
+        assertEquals(RoomType.valueOf(creationFields.getType().name()), room.getType());
+        assertEquals(3, room.getSubscriptions().size());
 
-        Optional<MemberDto> user1 =
-            room.getMembers().stream()
-                .filter(member -> member.getUserId().equals(user1Id))
+        Optional<Subscription> user1 =
+            room.getSubscriptions().stream()
+                .filter(member -> member.getUserId().equals(user1Id.toString()))
                 .findFirst();
         assertTrue(user1.isPresent());
         assertTrue(user1.get().isOwner());
-        Optional<MemberDto> user2 =
-            room.getMembers().stream()
-                .filter(member -> member.getUserId().equals(user2Id))
+        Optional<Subscription> user2 =
+            room.getSubscriptions().stream()
+                .filter(member -> member.getUserId().equals(user2Id.toString()))
                 .findFirst();
         assertTrue(user2.isPresent());
         assertTrue(user2.get().isOwner());
-        Optional<MemberDto> user3 =
-            room.getMembers().stream()
-                .filter(member -> member.getUserId().equals(user3Id))
+        Optional<Subscription> user3 =
+            room.getSubscriptions().stream()
+                .filter(member -> member.getUserId().equals(user3Id.toString()))
                 .findFirst();
         assertTrue(user3.isPresent());
         assertFalse(user3.get().isOwner());
@@ -820,14 +751,6 @@ class RoomServiceImplTest {
                 List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
                 RoomCreated.create().roomId(roomTemporary2Id));
         verifyNoMoreInteractions(eventDispatcher);
-        verify(messageDispatcher, times(1))
-            .createRoom(
-                roomTemporary2Id.toString(),
-                user1Id.toString(),
-                List.of(user2Id.toString(), user3Id.toString()),
-                true);
-        verify(messageDispatcher, times(0)).addUsersToContacts(anyString(), anyString());
-        verifyNoMoreInteractions(messageDispatcher);
       }
     }
 
@@ -841,9 +764,13 @@ class RoomServiceImplTest {
         UserPrincipal mockUserPrincipal = UserPrincipal.create(user1Id);
         when(userService.userExists(user2Id, mockUserPrincipal)).thenReturn(true);
         when(membersService.initRoomSubscriptions(
-                eq(List.of(MemberDto.create().userId(user2Id))), any(Room.class)))
+                eq(
+                    List.of(
+                        MemberDto.create().userId(user1Id).owner(true),
+                        MemberDto.create().userId(user2Id))),
+                any(Room.class)))
             .thenReturn(
-                Stream.of(user2Id, user1Id)
+                Stream.of(user1Id, user2Id)
                     .map(
                         userId ->
                             Subscription.create(roomOneToOne1, userId.toString())
@@ -857,7 +784,7 @@ class RoomServiceImplTest {
                 .description("Room one")
                 .type(RoomTypeDto.ONE_TO_ONE)
                 .members(List.of(MemberDto.create().userId(user2Id)));
-        RoomDto room;
+        Room room;
         try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
           uuid.when(UUID::randomUUID).thenReturn(roomOneToOne1Id);
           uuid.when(() -> UUID.fromString(roomOneToOne1.getId())).thenReturn(roomOneToOne1Id);
@@ -867,16 +794,18 @@ class RoomServiceImplTest {
         }
         assertEquals("", room.getName());
         assertEquals("", room.getDescription());
-        assertEquals(creationFields.getType(), room.getType());
-        assertEquals(2, room.getMembers().size());
+        assertEquals(RoomType.valueOf(creationFields.getType().name()), room.getType());
+        assertEquals(2, room.getSubscriptions().size());
         assertNull(room.getPictureUpdatedAt());
         assertTrue(
-            room.getMembers().stream().anyMatch(member -> member.getUserId().equals(user1Id)));
+            room.getSubscriptions().stream()
+                .anyMatch(member -> member.getUserId().equals(user1Id.toString())));
         assertTrue(
-            room.getMembers().stream().anyMatch(member -> member.getUserId().equals(user2Id)));
+            room.getSubscriptions().stream()
+                .anyMatch(member -> member.getUserId().equals(user2Id.toString())));
         assertTrue(
-            room.getMembers().stream()
-                .filter(member -> member.getUserId().equals(user1Id))
+            room.getSubscriptions().stream()
+                .filter(member -> member.getUserId().equals(user1Id.toString()))
                 .findAny()
                 .orElseThrow()
                 .isOwner());
@@ -885,12 +814,6 @@ class RoomServiceImplTest {
                 List.of(user1Id.toString(), user2Id.toString()),
                 RoomCreated.create().roomId(roomOneToOne1Id));
         verifyNoMoreInteractions(eventDispatcher);
-        verify(messageDispatcher, times(1))
-            .createRoom(
-                roomOneToOne1Id.toString(), user1Id.toString(), List.of(user2Id.toString()), true);
-        verify(messageDispatcher, times(1))
-            .addUsersToContacts(user1Id.toString(), user2Id.toString());
-        verifyNoMoreInteractions(messageDispatcher);
       }
 
       @Test
@@ -940,27 +863,38 @@ class RoomServiceImplTest {
 
       RoomEditableFieldsDto roomEditableFieldsDto =
           RoomEditableFieldsDto.create().name("room1-changed").description("Room one changed");
-      RoomDto room =
+      Room room =
           roomService.updateRoom(
               roomGroup1Id, roomEditableFieldsDto, UserPrincipal.create(user1Id));
 
-      assertEquals(roomGroup1Id, room.getId());
+      assertEquals(roomGroup1Id.toString(), room.getId());
       assertEquals("room1-changed", room.getName());
       assertEquals("Room one changed", room.getDescription());
 
-      verify(eventDispatcher, times(1))
+      List<SystemEvent> events = insertedSystemEvents(2);
+      List<String> receivers = List.of(user1Id.toString(), user2Id.toString(), user3Id.toString());
+      InOrder inOrder = inOrder(eventDispatcher);
+      inOrder
+          .verify(eventDispatcher, times(1))
           .sendToUserExchange(
-              List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
-              RoomUpdated.create()
+              receivers,
+              RoomNameChanged.create()
                   .roomId(roomGroup1Id)
                   .name("room1-changed")
-                  .description("Room one changed"));
-      verify(messageDispatcher, times(1))
-          .updateRoomName(roomGroup1Id.toString(), user1Id.toString(), "room1-changed");
-      verify(messageDispatcher, times(1))
-          .updateRoomDescription(roomGroup1Id.toString(), user1Id.toString(), "Room one changed");
+                  .updatedBy(user1Id)
+                  .systemEventId(events.get(0).getId())
+                  .systemEventCreatedAt(events.get(0).getCreatedAt()));
+      inOrder
+          .verify(eventDispatcher, times(1))
+          .sendToUserExchange(
+              receivers,
+              RoomDescriptionChanged.create()
+                  .roomId(roomGroup1Id)
+                  .description("Room one changed")
+                  .updatedBy(user1Id)
+                  .systemEventId(events.get(1).getId())
+                  .systemEventCreatedAt(events.get(1).getCreatedAt()));
       verifyNoMoreInteractions(eventDispatcher);
-      verifyNoMoreInteractions(messageDispatcher);
     }
 
     @Test
@@ -983,30 +917,134 @@ class RoomServiceImplTest {
 
       RoomEditableFieldsDto roomEditableFieldsDto =
           RoomEditableFieldsDto.create().name("room1-changed").description("Room one changed");
-      RoomDto room =
+      Room room =
           roomService.updateRoom(
               roomGroup1Id, roomEditableFieldsDto, UserPrincipal.create(user1Id));
 
-      assertEquals(roomGroup1Id, room.getId());
+      assertEquals(roomGroup1Id.toString(), room.getId());
       assertEquals("room1-changed", room.getName());
       assertEquals("Room one changed", room.getDescription());
 
-      verify(eventDispatcher, times(1))
+      List<SystemEvent> events = insertedSystemEvents(2);
+      List<String> receivers = List.of(user1Id.toString(), user2Id.toString(), user3Id.toString());
+      InOrder inOrder = inOrder(eventDispatcher);
+      inOrder
+          .verify(eventDispatcher, times(1))
           .sendToUserExchange(
-              List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
-              RoomUpdated.create()
+              receivers,
+              RoomNameChanged.create()
                   .roomId(roomGroup1Id)
                   .name("room1-changed")
-                  .description("Room one changed"));
-      verify(messageDispatcher, times(1))
-          .updateRoomName(roomGroup1Id.toString(), user1Id.toString(), "room1-changed");
-      verify(messageDispatcher, times(1))
-          .updateRoomDescription(roomGroup1Id.toString(), user1Id.toString(), "Room one changed");
+                  .updatedBy(user1Id)
+                  .systemEventId(events.get(0).getId())
+                  .systemEventCreatedAt(events.get(0).getCreatedAt()));
+      inOrder
+          .verify(eventDispatcher, times(1))
+          .sendToUserExchange(
+              receivers,
+              RoomDescriptionChanged.create()
+                  .roomId(roomGroup1Id)
+                  .description("Room one changed")
+                  .updatedBy(user1Id)
+                  .systemEventId(events.get(1).getId())
+                  .systemEventCreatedAt(events.get(1).getCreatedAt()));
       verify(meetingService, times(1)).getMeetingEntity(meeting1Id);
       verify(meetingService, times(1)).updateMeeting(meeting1.name("room1-changed"));
       verifyNoMoreInteractions(eventDispatcher);
-      verifyNoMoreInteractions(messageDispatcher);
       verifyNoMoreInteractions(meetingService);
+    }
+
+    @Test
+    @DisplayName("It writes name and description events in order")
+    void updateRoom_testWritesNameThenDescriptionEvents() {
+      insertIncreasesCreatedAt();
+      when(roomRepository.getById(roomGroup1Id.toString()))
+          .thenReturn(Optional.of(roomGroup1.name("old").description("old description")));
+
+      roomService.updateRoom(
+          roomGroup1Id,
+          RoomEditableFieldsDto.create().name("new").description("new description"),
+          UserPrincipal.create(user1Id));
+
+      List<SystemEvent> events = insertedSystemEvents(2);
+      SystemEvent nameEvent = events.get(0);
+      SystemEvent descriptionEvent = events.get(1);
+      assertEquals("ROOM_NAME_CHANGED", nameEvent.getType());
+      assertEquals(user1Id.toString(), nameEvent.getActorId());
+      assertEquals(roomGroup1Id.toString(), nameEvent.getRoomId());
+      assertEquals("{\"changedBy\":\"" + user1Id + "\",\"name\":\"new\"}", nameEvent.getContent());
+      assertEquals("ROOM_DESCRIPTION_CHANGED", descriptionEvent.getType());
+      assertEquals(user1Id.toString(), descriptionEvent.getActorId());
+      assertEquals(
+          "{\"changedBy\":\"" + user1Id + "\",\"description\":\"new description\"}",
+          descriptionEvent.getContent());
+      assertTrue(nameEvent.getCreatedAt().isBefore(descriptionEvent.getCreatedAt()));
+    }
+
+    @Test
+    @DisplayName("It writes only the name event when only the name changes")
+    void updateRoom_testOnlyNameChanged() {
+      when(roomRepository.getById(roomGroup1Id.toString()))
+          .thenReturn(Optional.of(roomGroup1.name("old").description("same")));
+
+      roomService.updateRoom(
+          roomGroup1Id,
+          RoomEditableFieldsDto.create().name("new").description("same"),
+          UserPrincipal.create(user1Id));
+
+      List<SystemEvent> events = insertedSystemEvents(1);
+      assertEquals("ROOM_NAME_CHANGED", events.get(0).getType());
+      verify(eventDispatcher, times(1))
+          .sendToUserExchange(
+              List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
+              RoomNameChanged.create()
+                  .roomId(roomGroup1Id)
+                  .name("new")
+                  .updatedBy(user1Id)
+                  .systemEventId(events.get(0).getId())
+                  .systemEventCreatedAt(events.get(0).getCreatedAt()));
+      verifyNoMoreInteractions(eventDispatcher);
+    }
+
+    @Test
+    @DisplayName("It writes a description event when the description is cleared")
+    void updateRoom_testDescriptionClearedToEmpty() {
+      when(roomRepository.getById(roomGroup1Id.toString()))
+          .thenReturn(Optional.of(roomGroup1.name("same").description("old description")));
+
+      roomService.updateRoom(
+          roomGroup1Id,
+          RoomEditableFieldsDto.create().description(""),
+          UserPrincipal.create(user1Id));
+
+      List<SystemEvent> events = insertedSystemEvents(1);
+      assertEquals("ROOM_DESCRIPTION_CHANGED", events.get(0).getType());
+      assertEquals(
+          "{\"changedBy\":\"" + user1Id + "\",\"description\":\"\"}", events.get(0).getContent());
+      verify(eventDispatcher, times(1))
+          .sendToUserExchange(
+              List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
+              RoomDescriptionChanged.create()
+                  .roomId(roomGroup1Id)
+                  .description("")
+                  .updatedBy(user1Id)
+                  .systemEventId(events.get(0).getId())
+                  .systemEventCreatedAt(events.get(0).getCreatedAt()));
+      verifyNoMoreInteractions(eventDispatcher);
+    }
+
+    @Test
+    @DisplayName("It writes no event and sends nothing when nothing changes")
+    void updateRoom_testNothingChanged() {
+      when(roomRepository.getById(roomGroup1Id.toString()))
+          .thenReturn(Optional.of(roomGroup1.name("same").description("same description")));
+
+      roomService.updateRoom(
+          roomGroup1Id,
+          RoomEditableFieldsDto.create().name("same").description("same description"),
+          UserPrincipal.create(user1Id));
+
+      verifyNoInteractions(chatMessageService, eventDispatcher);
     }
 
     @Test
@@ -1079,223 +1117,6 @@ class RoomServiceImplTest {
           String.format(
               "Forbidden - User '%s' is not an owner of room '%s'", user2Id, roomGroup1Id),
           exception.getMessage());
-    }
-  }
-
-  @Nested
-  @DisplayName("Delete room tests")
-  class DeleteRoomTests {
-
-    @Test
-    @DisplayName("Deletes the required group room")
-    void deleteRoom_groupTestOk() {
-      when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
-
-      roomService.deleteRoom(roomGroup1Id, UserPrincipal.create(user1Id));
-
-      verify(messageDispatcher, times(1))
-          .removeRoomMember(roomGroup1Id.toString(), user1Id.toString());
-      verify(messageDispatcher, times(1))
-          .removeRoomMember(roomGroup1Id.toString(), user2Id.toString());
-      verify(messageDispatcher, times(1))
-          .removeRoomMember(roomGroup1Id.toString(), user3Id.toString());
-      verify(eventDispatcher, times(1))
-          .sendToUserExchange(
-              List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
-              RoomDeleted.create().roomId(roomGroup1Id));
-      verifyNoMoreInteractions(
-          fileMetadataRepository,
-          storagesService,
-          meetingService,
-          messageDispatcher,
-          eventDispatcher);
-    }
-
-    @Test
-    @DisplayName("Deletes the required group room and the related room picture")
-    void deleteRoom_groupWithRoomPictureTestOk() {
-      when(roomRepository.getById(roomGroup2Id.toString())).thenReturn(Optional.of(roomGroup2));
-      FileMetadata pfpMetadata =
-          FileMetadata.create()
-              .type(FileMetadataType.ROOM_AVATAR)
-              .roomId(roomGroup2Id.toString())
-              .userId(user2Id.toString())
-              .mimeType("mime/type")
-              .id(UUID.randomUUID().toString())
-              .name("pfp")
-              .originalSize(123L);
-      when(fileMetadataRepository.find(null, roomGroup2Id.toString(), FileMetadataType.ROOM_AVATAR))
-          .thenReturn(Optional.of(pfpMetadata));
-
-      roomService.deleteRoom(roomGroup2Id, UserPrincipal.create(user2Id));
-
-      verify(fileMetadataRepository, times(1))
-          .find(null, roomGroup2Id.toString(), FileMetadataType.ROOM_AVATAR);
-      verify(storagesService, times(1)).deleteFile(pfpMetadata.getId(), user2Id.toString());
-      verify(fileMetadataRepository, times(1)).delete(pfpMetadata);
-      verify(messageDispatcher, times(1))
-          .removeRoomMember(roomGroup2Id.toString(), user2Id.toString());
-      verify(messageDispatcher, times(1))
-          .removeRoomMember(roomGroup2Id.toString(), user3Id.toString());
-      verify(eventDispatcher, times(1))
-          .sendToUserExchange(
-              List.of(user2Id.toString(), user3Id.toString()),
-              RoomDeleted.create().roomId(roomGroup2Id));
-      verifyNoMoreInteractions(
-          fileMetadataRepository,
-          storagesService,
-          meetingService,
-          messageDispatcher,
-          eventDispatcher);
-    }
-
-    @Test
-    @DisplayName("Deletes the required group room and the associated meeting")
-    void deleteRoom_groupWithMeetingTestOk() {
-      UUID meetingId = UUID.randomUUID();
-      when(roomRepository.getById(roomGroup1Id.toString()))
-          .thenReturn(Optional.of(roomGroup1.meetingId(meetingId.toString())));
-      Meeting meeting = Meeting.create().id(meetingId.toString()).roomId(roomGroup1Id.toString());
-      meeting.participants(
-          List.of(
-              ParticipantBuilder.create(meeting, "session1User1Id")
-                  .userId(user1Id)
-                  .audioStreamOn(true)
-                  .videoStreamOn(true)
-                  .createdAt(OffsetDateTime.parse("2022-01-01T13:00:00Z"))
-                  .build(),
-              ParticipantBuilder.create(meeting, "session1User3Id")
-                  .userId(user3Id)
-                  .createdAt(OffsetDateTime.parse("2022-01-01T13:15:00Z"))
-                  .build()));
-      when(meetingService.getMeetingEntity(meetingId)).thenReturn(Optional.of(meeting));
-      UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      roomService.deleteRoom(roomGroup1Id, currentUser);
-
-      verify(meetingService, times(1)).getMeetingEntity(meetingId);
-      verify(meetingService, times(1)).deleteMeeting(user1Id.toString(), meeting, roomGroup1);
-      verify(messageDispatcher, times(1))
-          .removeRoomMember(roomGroup1Id.toString(), user1Id.toString());
-      verify(messageDispatcher, times(1))
-          .removeRoomMember(roomGroup1Id.toString(), user2Id.toString());
-      verify(messageDispatcher, times(1))
-          .removeRoomMember(roomGroup1Id.toString(), user3Id.toString());
-      verify(eventDispatcher, times(1))
-          .sendToUserExchange(
-              List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
-              RoomDeleted.create().roomId(roomGroup1Id));
-
-      verifyNoMoreInteractions(
-          fileMetadataRepository,
-          storagesService,
-          meetingService,
-          messageDispatcher,
-          eventDispatcher);
-    }
-
-    @Test
-    @DisplayName("Re throws an exception if storage service fails during deleting room picture")
-    void deleteRoom_testErrorStorageExceptionDuringDeletingRoomPicture() {
-      when(roomRepository.getById(roomGroup2Id.toString())).thenReturn(Optional.of(roomGroup2));
-      FileMetadata pfpMetadata =
-          FileMetadata.create()
-              .type(FileMetadataType.ROOM_AVATAR)
-              .roomId(roomGroup2Id.toString())
-              .userId(user2Id.toString())
-              .mimeType("mime/type")
-              .id(UUID.randomUUID().toString())
-              .name("pfp")
-              .originalSize(123L);
-      when(fileMetadataRepository.find(null, roomGroup2Id.toString(), FileMetadataType.ROOM_AVATAR))
-          .thenReturn(Optional.of(pfpMetadata));
-      doThrow(StorageException.class)
-          .when(storagesService)
-          .deleteFile(pfpMetadata.getId(), user2Id.toString());
-
-      assertThrows(
-          StorageException.class,
-          () -> roomService.deleteRoom(roomGroup2Id, UserPrincipal.create(user2Id)));
-
-      verify(fileMetadataRepository, times(1))
-          .find(null, roomGroup2Id.toString(), FileMetadataType.ROOM_AVATAR);
-      verify(storagesService, times(1)).deleteFile(pfpMetadata.getId(), user2Id.toString());
-      verifyNoMoreInteractions(
-          fileMetadataRepository,
-          storagesService,
-          meetingService,
-          messageDispatcher,
-          eventDispatcher);
-    }
-
-    @Test
-    @DisplayName("If the room doesn't exist then throws a 'not found' exception")
-    void deleteRoom_testRoomNotExists() {
-      ChatsHttpException exception =
-          assertThrows(
-              NotFoundException.class,
-              () -> roomService.deleteRoom(roomGroup1Id, UserPrincipal.create(user1Id)));
-
-      assertEquals(Status.NOT_FOUND.getStatusCode(), exception.getHttpStatusCode());
-      assertEquals(Status.NOT_FOUND.getReasonPhrase(), exception.getHttpStatusPhrase());
-      assertEquals(String.format("Not Found - Room '%s'", roomGroup1Id), exception.getMessage());
-
-      verifyNoMoreInteractions(
-          fileMetadataRepository,
-          storagesService,
-          meetingService,
-          messageDispatcher,
-          eventDispatcher);
-    }
-
-    @Test
-    @DisplayName(
-        "If the authenticated user isn't a room member then throws a 'forbidden' exception")
-    void deleteRoom_testAuthenticatedUserIsNotARoomMember() {
-      when(roomRepository.getById(roomGroup2Id.toString())).thenReturn(Optional.of(roomGroup2));
-
-      ChatsHttpException exception =
-          assertThrows(
-              ForbiddenException.class,
-              () -> roomService.deleteRoom(roomGroup2Id, UserPrincipal.create(user1Id)));
-
-      assertEquals(Status.FORBIDDEN.getStatusCode(), exception.getHttpStatusCode());
-      assertEquals(Status.FORBIDDEN.getReasonPhrase(), exception.getHttpStatusPhrase());
-      assertEquals(
-          String.format(
-              "Forbidden - User '%s' is not a member of room '%s'", user1Id, roomGroup2Id),
-          exception.getMessage());
-
-      verifyNoMoreInteractions(
-          fileMetadataRepository,
-          storagesService,
-          meetingService,
-          messageDispatcher,
-          eventDispatcher);
-    }
-
-    @Test
-    @DisplayName("If the authenticated user isn't a room owner then throws a 'forbidden' exception")
-    void deleteRoom_testAuthenticatedUserIsNotARoomOwner() {
-      when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
-
-      ChatsHttpException exception =
-          assertThrows(
-              ForbiddenException.class,
-              () -> roomService.deleteRoom(roomGroup1Id, UserPrincipal.create(user2Id)));
-
-      assertEquals(Status.FORBIDDEN.getStatusCode(), exception.getHttpStatusCode());
-      assertEquals(Status.FORBIDDEN.getReasonPhrase(), exception.getHttpStatusPhrase());
-      assertEquals(
-          String.format(
-              "Forbidden - User '%s' is not an owner of room '%s'", user2Id, roomGroup1Id),
-          exception.getMessage());
-
-      verifyNoMoreInteractions(
-          fileMetadataRepository,
-          storagesService,
-          meetingService,
-          messageDispatcher,
-          eventDispatcher);
     }
   }
 
@@ -1414,14 +1235,16 @@ class RoomServiceImplTest {
     @Test
     @DisplayName("Correctly does nothing if user settings not exists")
     void unmuteRoom_testOkUserSettingNotExists() {
-      when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
+      when(subscriptionRepository.getMembership(roomGroup1Id.toString(), user1Id.toString()))
+          .thenReturn(Optional.of(new Membership(false, null)));
       when(roomUserSettingsRepository.getByRoomIdAndUserId(
               roomGroup1Id.toString(), user1Id.toString()))
           .thenReturn(Optional.empty());
 
       roomService.unmuteRoom(roomGroup1Id, UserPrincipal.create(user1Id));
 
-      verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
+      verify(subscriptionRepository, times(1))
+          .getMembership(roomGroup1Id.toString(), user1Id.toString());
       verify(roomUserSettingsRepository, times(1))
           .getByRoomIdAndUserId(roomGroup1Id.toString(), user1Id.toString());
       verifyNoMoreInteractions(roomRepository, roomUserSettingsRepository);
@@ -1431,7 +1254,8 @@ class RoomServiceImplTest {
     @Test
     @DisplayName("Unmute the current user in a specific room")
     void unmuteRoom_testOkUserSettingExists() {
-      when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
+      when(subscriptionRepository.getMembership(roomGroup1Id.toString(), user1Id.toString()))
+          .thenReturn(Optional.of(new Membership(false, null)));
       RoomUserSettings roomUserSettings =
           RoomUserSettings.create(roomGroup1, user1Id.toString()).mutedUntil(OffsetDateTime.now());
       when(roomUserSettingsRepository.getByRoomIdAndUserId(
@@ -1439,7 +1263,8 @@ class RoomServiceImplTest {
           .thenReturn(Optional.of(roomUserSettings));
       roomService.unmuteRoom(roomGroup1Id, UserPrincipal.create(user1Id));
 
-      verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
+      verify(subscriptionRepository, times(1))
+          .getMembership(roomGroup1Id.toString(), user1Id.toString());
       verify(roomUserSettingsRepository, times(1))
           .getByRoomIdAndUserId(roomGroup1Id.toString(), user1Id.toString());
       verify(roomUserSettingsRepository, times(1)).save(roomUserSettings.mutedUntil(null));
@@ -1451,13 +1276,15 @@ class RoomServiceImplTest {
     @Test
     @DisplayName("Correctly does nothing if the user has already unmuted")
     void unmuteRoom_testOkUserAlreadyUnmuted() {
-      when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
+      when(subscriptionRepository.getMembership(roomGroup1Id.toString(), user1Id.toString()))
+          .thenReturn(Optional.of(new Membership(false, null)));
       when(roomUserSettingsRepository.getByRoomIdAndUserId(
               roomGroup1Id.toString(), user1Id.toString()))
           .thenReturn(Optional.of(RoomUserSettings.create(roomGroup1, user1Id.toString())));
       roomService.unmuteRoom(roomGroup1Id, UserPrincipal.create(user1Id));
 
-      verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
+      verify(subscriptionRepository, times(1))
+          .getMembership(roomGroup1Id.toString(), user1Id.toString());
       verify(roomUserSettingsRepository, times(1))
           .getByRoomIdAndUserId(roomGroup1Id.toString(), user1Id.toString());
       verifyNoMoreInteractions(roomRepository, roomUserSettingsRepository);
@@ -1516,10 +1343,8 @@ class RoomServiceImplTest {
           RoomUserSettings.create(roomGroup1, user1Id.toString()).clearedAt(desiredDate);
 
       when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
-      when(roomUserSettingsRepository.getByRoomIdAndUserId(
-              roomGroup1Id.toString(), user1Id.toString()))
-          .thenReturn(Optional.empty());
-      when(roomUserSettingsRepository.save(userSettings)).thenReturn(userSettings);
+      when(roomUserSettingsRepository.setClearedAtNow(roomGroup1Id.toString(), user1Id.toString()))
+          .thenReturn(desiredDate);
 
       OffsetDateTime clearedAt =
           roomService.clearRoomHistory(roomGroup1Id, UserPrincipal.create(user1Id));
@@ -1527,14 +1352,13 @@ class RoomServiceImplTest {
 
       verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
       verify(roomUserSettingsRepository, times(1))
-          .getByRoomIdAndUserId(roomGroup1Id.toString(), user1Id.toString());
-      verify(roomUserSettingsRepository, times(1)).save(userSettings);
+          .setClearedAtNow(roomGroup1Id.toString(), user1Id.toString());
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
               user1Id.toString(),
               RoomHistoryCleared.create().roomId(roomGroup1Id).clearedAt(clearedAt));
       verifyNoMoreInteractions(roomRepository, roomUserSettingsRepository, eventDispatcher);
-      verifyNoInteractions(messageDispatcher, attachmentService);
+      verifyNoInteractions(attachmentService, chatMessageService);
     }
 
     @Test
@@ -1545,15 +1369,8 @@ class RoomServiceImplTest {
           RoomUserSettings.create(roomGroup1, user1Id.toString()).clearedAt(desiredDate);
 
       when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
-      when(roomUserSettingsRepository.getByRoomIdAndUserId(
-              roomGroup1Id.toString(), user1Id.toString()))
-          .thenReturn(
-              Optional.of(
-                  RoomUserSettings.create(roomGroup1, user1Id.toString())
-                      .clearedAt(
-                          OffsetDateTime.ofInstant(
-                              Instant.parse("2021-12-31T00:00:00Z"), ZoneId.systemDefault()))));
-      when(roomUserSettingsRepository.save(userSettings)).thenReturn(userSettings);
+      when(roomUserSettingsRepository.setClearedAtNow(roomGroup1Id.toString(), user1Id.toString()))
+          .thenReturn(desiredDate);
 
       OffsetDateTime clearedAt =
           roomService.clearRoomHistory(roomGroup1Id, UserPrincipal.create(user1Id));
@@ -1561,59 +1378,81 @@ class RoomServiceImplTest {
 
       verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
       verify(roomUserSettingsRepository, times(1))
-          .getByRoomIdAndUserId(roomGroup1Id.toString(), user1Id.toString());
-      verify(roomUserSettingsRepository, times(1)).save(userSettings);
+          .setClearedAtNow(roomGroup1Id.toString(), user1Id.toString());
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
               user1Id.toString(),
               RoomHistoryCleared.create().roomId(roomGroup1Id).clearedAt(clearedAt));
       verifyNoMoreInteractions(roomRepository, roomUserSettingsRepository, eventDispatcher);
-      verifyNoInteractions(messageDispatcher, attachmentService);
+      verifyNoInteractions(attachmentService, chatMessageService);
     }
 
     @Test
     @DisplayName("Correctly clears the temporary room performed by an owner")
     void clearRoom_testOkTemporaryRoom() {
-      OffsetDateTime offsetDateTime = OffsetDateTime.ofInstant(clock.instant(), clock.getZone());
+      OffsetDateTime rowCreatedAt = OffsetDateTime.parse("2026-01-01T10:00:00.123456Z");
+      when(chatMessageService.insertSystemEvent(any(SystemEvent.class)))
+          .thenAnswer(invocation -> invocation.<SystemEvent>getArgument(0).createdAt(rowCreatedAt));
 
       when(roomRepository.getById(roomTemporary2Id.toString()))
           .thenReturn(Optional.of(roomTemporary2));
       when(roomUserSettingsRepository.getByRoomIdAndUserId(
               roomTemporary2Id.toString(), user1Id.toString()))
           .thenReturn(Optional.empty());
+      List<String> attachmentIds = List.of("attachment-1", "attachment-2");
+      when(fileMetadataRepository.getIdsByRoomIdAndType(
+              roomTemporary2Id.toString(), FileMetadataType.ATTACHMENT))
+          .thenReturn(attachmentIds);
 
       OffsetDateTime clearedAt =
           roomService.clearRoomHistory(roomTemporary2Id, UserPrincipal.create(user1Id));
-      assertEquals(offsetDateTime, clearedAt);
+      assertEquals(rowCreatedAt, clearedAt);
 
       verify(roomRepository, times(1)).getById(roomTemporary2Id.toString());
-      verify(messageDispatcher, times(1))
-          .removeRoomMember(roomTemporary2Id.toString(), user1Id.toString());
-      verify(messageDispatcher, times(1))
-          .removeRoomMember(roomTemporary2Id.toString(), user2Id.toString());
-      verify(messageDispatcher, times(1))
-          .removeRoomMember(roomTemporary2Id.toString(), user3Id.toString());
+      verify(fileMetadataRepository, times(1)).deleteByIds(attachmentIds);
       verify(attachmentService, times(1))
-          .deleteAttachmentsByRoomId(roomTemporary2Id, UserPrincipal.create(user1Id));
-      verify(messageDispatcher, times(1))
-          .createRoom(
-              roomTemporary2Id.toString(),
-              user1Id.toString(),
-              List.of(user2Id.toString(), user3Id.toString()),
-              false);
-      verify(messageDispatcher, times(1))
-          .clearRoomHistory(
-              roomTemporary2Id.toString(), user1Id.toString(), offsetDateTime.toString());
-      verify(eventDispatcher, times(1))
+          .deleteAttachmentFiles(attachmentIds, UserPrincipal.create(user1Id));
+      verify(messageRepository, times(1)).deleteByRoomId(roomTemporary2Id.toString());
+      verify(systemEventRepository, times(1)).deleteByRoomId(roomTemporary2Id.toString());
+      List<SystemEvent> events = insertedSystemEvents(1);
+      SystemEvent event = events.get(0);
+      assertEquals(rowCreatedAt, event.getCreatedAt());
+      assertEquals("ROOM_HISTORY_CLEARED", event.getType());
+      assertEquals(user1Id.toString(), event.getActorId());
+      assertEquals(roomTemporary2Id.toString(), event.getRoomId());
+      assertEquals("{\"clearedBy\":\"" + user1Id + "\"}", event.getContent());
+      InOrder inOrder =
+          inOrder(
+              fileMetadataRepository,
+              messageRepository,
+              systemEventRepository,
+              chatMessageService,
+              eventDispatcher,
+              attachmentService);
+      inOrder.verify(fileMetadataRepository).deleteByIds(attachmentIds);
+      inOrder.verify(messageRepository).deleteByRoomId(roomTemporary2Id.toString());
+      inOrder.verify(systemEventRepository).deleteByRoomId(roomTemporary2Id.toString());
+      inOrder.verify(chatMessageService).insertSystemEvent(event);
+      inOrder
+          .verify(eventDispatcher)
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
-              RoomHistoryCleared.create().roomId(roomTemporary2Id).clearedAt(clearedAt));
+              RoomHistoryCleared.create()
+                  .roomId(roomTemporary2Id)
+                  .clearedAt(rowCreatedAt)
+                  .clearedBy(user1Id)
+                  .systemEventId(event.getId())
+                  .systemEventCreatedAt(rowCreatedAt));
+      inOrder
+          .verify(attachmentService)
+          .deleteAttachmentFiles(attachmentIds, UserPrincipal.create(user1Id));
       verifyNoMoreInteractions(
           roomRepository,
           roomUserSettingsRepository,
           eventDispatcher,
-          messageDispatcher,
-          attachmentService);
+          attachmentService,
+          messageRepository,
+          systemEventRepository);
     }
 
     @Test
@@ -1640,8 +1479,7 @@ class RoomServiceImplTest {
 
       verify(roomRepository, times(1)).getById(roomGroup2Id.toString());
       verifyNoMoreInteractions(roomRepository);
-      verifyNoInteractions(
-          eventDispatcher, roomUserSettingsRepository, messageDispatcher, attachmentService);
+      verifyNoInteractions(eventDispatcher, roomUserSettingsRepository, attachmentService);
     }
 
     @Test
@@ -1666,8 +1504,7 @@ class RoomServiceImplTest {
 
       verify(roomRepository, times(1)).getById(roomTemporary2Id.toString());
       verifyNoMoreInteractions(roomRepository);
-      verifyNoInteractions(
-          eventDispatcher, roomUserSettingsRepository, messageDispatcher, attachmentService);
+      verifyNoInteractions(eventDispatcher, roomUserSettingsRepository, attachmentService);
     }
 
     @Test
@@ -1684,65 +1521,7 @@ class RoomServiceImplTest {
 
       verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
       verifyNoMoreInteractions(roomRepository);
-      verifyNoInteractions(
-          eventDispatcher, roomUserSettingsRepository, messageDispatcher, attachmentService);
-    }
-  }
-
-  @Nested
-  @DisplayName("Get room and check user tests")
-  class GetRoomAndCheckUserTests {
-
-    @Test
-    @DisplayName("It returns the requested room")
-    void getRoomAndCheckUser_testOk() {
-      when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
-      Room room =
-          roomService.getRoomAndValidateUser(roomGroup1Id, UserPrincipal.create(user1Id), false);
-
-      assertEquals(roomGroup1, room);
-      verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
-      verifyNoMoreInteractions(roomRepository);
-    }
-
-    @Test
-    @DisplayName("If the user isn't a room member throws 'forbidden' exception")
-    void getRoomAndCheckUser_testAuthenticatedUserIsNotARoomMember() {
-      when(roomRepository.getById(roomGroup2Id.toString())).thenReturn(Optional.of(roomGroup2));
-
-      ChatsHttpException exception =
-          assertThrows(
-              ForbiddenException.class,
-              () ->
-                  roomService.getRoomAndValidateUser(
-                      roomGroup2Id, UserPrincipal.create(user1Id), false));
-
-      assertEquals(Status.FORBIDDEN.getStatusCode(), exception.getHttpStatusCode());
-      assertEquals(Status.FORBIDDEN.getReasonPhrase(), exception.getHttpStatusPhrase());
-      assertEquals(
-          String.format(
-              "Forbidden - User '%s' is not a member of room '%s'", user1Id, roomGroup2Id),
-          exception.getMessage());
-    }
-
-    @Test
-    @DisplayName("If the user isn't a room owner throws 'forbidden' exception")
-    void getRoomAndCheckUser_testAuthenticatedUserIsNotARoomOwner() {
-      when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
-
-      ChatsHttpException exception =
-          assertThrows(
-              ForbiddenException.class,
-              () ->
-                  roomService.getRoomAndValidateUser(
-                      roomGroup1Id, UserPrincipal.create(user2Id), true));
-
-      assertEquals(Status.FORBIDDEN.getStatusCode(), exception.getHttpStatusCode());
-      assertEquals(Status.FORBIDDEN.getReasonPhrase(), exception.getHttpStatusPhrase());
-      assertEquals(
-          String.format(
-              "Forbidden - User '%s' is not an owner of room '%s'", user2Id, roomGroup1Id),
-          exception.getMessage());
+      verifyNoInteractions(eventDispatcher, roomUserSettingsRepository, attachmentService);
     }
   }
 
@@ -1762,7 +1541,8 @@ class RoomServiceImplTest {
               .id(UUID.randomUUID().toString())
               .name("pfp")
               .originalSize(123L);
-      when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
+      when(subscriptionRepository.getMembership(roomGroup1Id.toString(), user1Id.toString()))
+          .thenReturn(Optional.of(new Membership(false, null)));
       when(fileMetadataRepository.find(null, roomGroup1Id.toString(), FileMetadataType.ROOM_AVATAR))
           .thenReturn(Optional.of(pfpMetadata));
       InputStream fileStream = mock(InputStream.class);
@@ -1774,7 +1554,8 @@ class RoomServiceImplTest {
 
       assertEquals(fileStream, roomPicture.getFileStream());
       assertEquals(pfpMetadata.getId(), roomPicture.getMetadata().getId());
-      verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
+      verify(subscriptionRepository, times(1))
+          .getMembership(roomGroup1Id.toString(), user1Id.toString());
       verify(fileMetadataRepository, times(1))
           .find(null, roomGroup1Id.toString(), FileMetadataType.ROOM_AVATAR);
       verify(storagesService, times(1)).getFileStreamById(pfpMetadata.getId(), user2Id.toString());
@@ -1814,7 +1595,8 @@ class RoomServiceImplTest {
               .id(UUID.randomUUID().toString())
               .name("pfp")
               .originalSize(123L);
-      when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
+      when(subscriptionRepository.getMembership(roomGroup1Id.toString(), user1Id.toString()))
+          .thenReturn(Optional.of(new Membership(false, null)));
       when(fileMetadataRepository.find(null, roomGroup1Id.toString(), FileMetadataType.ROOM_AVATAR))
           .thenReturn(Optional.of(pfpMetadata));
       doThrow(StorageException.class)
@@ -1825,7 +1607,8 @@ class RoomServiceImplTest {
           StorageException.class,
           () -> roomService.getRoomPicture(roomGroup1Id, UserPrincipal.create(user1Id)));
 
-      verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
+      verify(subscriptionRepository, times(1))
+          .getMembership(roomGroup1Id.toString(), user1Id.toString());
       verify(fileMetadataRepository, times(1))
           .find(null, roomGroup1Id.toString(), FileMetadataType.ROOM_AVATAR);
       verify(storagesService, times(1)).getFileStreamById(pfpMetadata.getId(), user2Id.toString());
@@ -1840,6 +1623,13 @@ class RoomServiceImplTest {
     @Test
     @DisplayName("It sets the room picture if it didn't exists")
     void setRoomPicture_testOkInsert() {
+      when(roomRepository.markPictureUpdated(roomGroup1))
+          .thenAnswer(
+              i ->
+                  i.<Room>getArgument(0)
+                      .pictureUpdatedAt(
+                          OffsetDateTime.ofInstant(
+                              Instant.parse("2022-01-01T00:00:00Z"), ZoneId.systemDefault())));
       when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
       when(fileMetadataRepository.find(null, roomGroup1Id.toString(), FileMetadataType.ROOM_AVATAR))
           .thenReturn(Optional.empty());
@@ -1847,11 +1637,9 @@ class RoomServiceImplTest {
       InputStream fileStream = mock(InputStream.class);
       roomService.setRoomPicture(
           roomGroup1Id, fileStream, "image/jpeg", 123L, "picture", UserPrincipal.create(user1Id));
-      roomGroup1.pictureUpdatedAt(
-          OffsetDateTime.ofInstant(Instant.parse("2022-01-01T00:00:00Z"), ZoneId.systemDefault()));
 
       verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
-      verify(roomRepository, times(1)).update(roomGroup1);
+      verify(roomRepository, times(1)).markPictureUpdated(roomGroup1);
       verify(fileMetadataRepository, times(1))
           .find(null, roomGroup1Id.toString(), FileMetadataType.ROOM_AVATAR);
       verify(storagesService, times(1))
@@ -1865,9 +1653,11 @@ class RoomServiceImplTest {
       assertEquals(123L, fileMetadata.getOriginalSize());
       assertEquals(user1Id.toString(), fileMetadata.getUserId());
       assertEquals(roomGroup1Id.toString(), fileMetadata.getRoomId());
-      verify(messageDispatcher, times(1))
-          .updateRoomPicture(
-              roomGroup1Id.toString(), user1Id.toString(), fileMetadata.getId(), "picture");
+      SystemEvent pictureEvent = insertedSystemEvents(1).get(0);
+      assertEquals("ROOM_PICTURE_UPDATED", pictureEvent.getType());
+      assertEquals(user1Id.toString(), pictureEvent.getActorId());
+      assertEquals(roomGroup1Id.toString(), pictureEvent.getRoomId());
+      assertEquals("{\"updatedBy\":\"" + user1Id + "\"}", pictureEvent.getContent());
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
@@ -1875,18 +1665,23 @@ class RoomServiceImplTest {
                   .roomId(roomGroup1Id)
                   .updatedAt(
                       OffsetDateTime.ofInstant(
-                          Instant.parse("2022-01-01T00:00:00Z"), ZoneId.systemDefault())));
+                          Instant.parse("2022-01-01T00:00:00Z"), ZoneId.systemDefault()))
+                  .updatedBy(user1Id)
+                  .systemEventId(pictureEvent.getId()));
       verifyNoMoreInteractions(
-          roomRepository,
-          fileMetadataRepository,
-          storagesService,
-          eventDispatcher,
-          messageDispatcher);
+          roomRepository, fileMetadataRepository, storagesService, eventDispatcher);
     }
 
     @Test
     @DisplayName("It update the room picture if it already exists")
     void setRoomPicture_testOkUpdate() {
+      when(roomRepository.markPictureUpdated(roomGroup1))
+          .thenAnswer(
+              i ->
+                  i.<Room>getArgument(0)
+                      .pictureUpdatedAt(
+                          OffsetDateTime.ofInstant(
+                              Instant.parse("2022-01-01T00:00:00Z"), ZoneId.systemDefault())));
       when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
       FileMetadata existingMetadata =
           FileMetadata.create()
@@ -1900,11 +1695,9 @@ class RoomServiceImplTest {
       InputStream fileStream = mock(InputStream.class);
       roomService.setRoomPicture(
           roomGroup1Id, fileStream, "image/jpeg", 123L, "picture", UserPrincipal.create(user1Id));
-      roomGroup1.pictureUpdatedAt(
-          OffsetDateTime.ofInstant(Instant.parse("2022-01-01T00:00:00Z"), ZoneId.systemDefault()));
 
       verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
-      verify(roomRepository, times(1)).update(roomGroup1);
+      verify(roomRepository, times(1)).markPictureUpdated(roomGroup1);
       verify(fileMetadataRepository, times(1))
           .find(null, roomGroup1Id.toString(), FileMetadataType.ROOM_AVATAR);
       verify(storagesService, times(1)).deleteFile("123", "fake-old-user");
@@ -1921,9 +1714,11 @@ class RoomServiceImplTest {
       assertEquals(123L, fileMetadata.getOriginalSize());
       assertEquals(user1Id.toString(), fileMetadata.getUserId());
       assertEquals(roomGroup1.getId(), fileMetadata.getRoomId());
-      verify(messageDispatcher, times(1))
-          .updateRoomPicture(
-              roomGroup1Id.toString(), user1Id.toString(), fileMetadata.getId(), "picture");
+      SystemEvent pictureEvent = insertedSystemEvents(1).get(0);
+      assertEquals("ROOM_PICTURE_UPDATED", pictureEvent.getType());
+      assertEquals(user1Id.toString(), pictureEvent.getActorId());
+      assertEquals(roomGroup1Id.toString(), pictureEvent.getRoomId());
+      assertEquals("{\"updatedBy\":\"" + user1Id + "\"}", pictureEvent.getContent());
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
@@ -1931,13 +1726,11 @@ class RoomServiceImplTest {
                   .roomId(roomGroup1Id)
                   .updatedAt(
                       OffsetDateTime.ofInstant(
-                          Instant.parse("2022-01-01T00:00:00Z"), ZoneId.systemDefault())));
+                          Instant.parse("2022-01-01T00:00:00Z"), ZoneId.systemDefault()))
+                  .updatedBy(user1Id)
+                  .systemEventId(pictureEvent.getId()));
       verifyNoMoreInteractions(
-          roomRepository,
-          fileMetadataRepository,
-          storagesService,
-          eventDispatcher,
-          messageDispatcher);
+          roomRepository, fileMetadataRepository, storagesService, eventDispatcher);
     }
 
     @Test
@@ -1968,11 +1761,7 @@ class RoomServiceImplTest {
       verify(storagesService, times(1))
           .saveFile(eq(fileStream), anyString(), eq(user1Id.toString()), eq(123L));
       verifyNoMoreInteractions(
-          roomRepository,
-          fileMetadataRepository,
-          storagesService,
-          eventDispatcher,
-          messageDispatcher);
+          roomRepository, fileMetadataRepository, storagesService, eventDispatcher);
     }
 
     @Test
@@ -2006,11 +1795,7 @@ class RoomServiceImplTest {
           .find(null, roomGroup1Id.toString(), FileMetadataType.ROOM_AVATAR);
       verify(storagesService, times(1)).deleteFile("123", "fake-old-user");
       verifyNoMoreInteractions(
-          roomRepository,
-          fileMetadataRepository,
-          storagesService,
-          eventDispatcher,
-          messageDispatcher);
+          roomRepository, fileMetadataRepository, storagesService, eventDispatcher);
     }
 
     @Test
@@ -2038,11 +1823,7 @@ class RoomServiceImplTest {
           exception.getMessage());
       verify(roomRepository, times(1)).getById(roomGroup2Id.toString());
       verifyNoMoreInteractions(
-          roomRepository,
-          fileMetadataRepository,
-          storagesService,
-          eventDispatcher,
-          messageDispatcher);
+          roomRepository, fileMetadataRepository, storagesService, eventDispatcher);
     }
 
     @Test
@@ -2070,11 +1851,7 @@ class RoomServiceImplTest {
           exception.getMessage());
       verify(roomRepository, times(1)).getById(roomGroup2Id.toString());
       verifyNoMoreInteractions(
-          roomRepository,
-          fileMetadataRepository,
-          storagesService,
-          eventDispatcher,
-          messageDispatcher);
+          roomRepository, fileMetadataRepository, storagesService, eventDispatcher);
     }
 
     @Test
@@ -2100,11 +1877,7 @@ class RoomServiceImplTest {
           "Bad Request - The room picture can only be set for groups", exception.getMessage());
       verify(roomRepository, times(1)).getById(roomOneToOne2Id.toString());
       verifyNoMoreInteractions(
-          roomRepository,
-          fileMetadataRepository,
-          storagesService,
-          eventDispatcher,
-          messageDispatcher);
+          roomRepository, fileMetadataRepository, storagesService, eventDispatcher);
     }
 
     @Test
@@ -2128,11 +1901,7 @@ class RoomServiceImplTest {
       assertEquals("Bad Request - The room picture must be an image", exception.getMessage());
       verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
       verifyNoMoreInteractions(
-          roomRepository,
-          fileMetadataRepository,
-          storagesService,
-          eventDispatcher,
-          messageDispatcher);
+          roomRepository, fileMetadataRepository, storagesService, eventDispatcher);
     }
   }
 
@@ -2164,18 +1933,20 @@ class RoomServiceImplTest {
           .find(null, roomGroup1Id.toString(), FileMetadataType.ROOM_AVATAR);
       verify(fileMetadataRepository, times(1)).delete(metadata);
       verify(storagesService, times(1)).deleteFile(metadata.getId(), user2Id.toString());
-      verify(messageDispatcher, times(1))
-          .deleteRoomPicture(roomGroup1Id.toString(), user1Id.toString());
+      SystemEvent deletedEvent = insertedSystemEvents(1).get(0);
+      assertEquals("ROOM_PICTURE_DELETED", deletedEvent.getType());
+      assertEquals(user1Id.toString(), deletedEvent.getActorId());
+      assertEquals(roomGroup1Id.toString(), deletedEvent.getRoomId());
+      assertEquals("{\"deletedBy\":\"" + user1Id + "\"}", deletedEvent.getContent());
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
-              eq(List.of(user1Id.toString(), user2Id.toString(), user3Id.toString())),
-              any(RoomPictureDeleted.class));
+              List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
+              RoomPictureDeleted.create()
+                  .roomId(roomGroup1Id)
+                  .deletedBy(user1Id)
+                  .systemEventId(deletedEvent.getId()));
       verifyNoMoreInteractions(
-          roomRepository,
-          fileMetadataRepository,
-          storagesService,
-          messageDispatcher,
-          eventDispatcher);
+          roomRepository, fileMetadataRepository, storagesService, eventDispatcher);
     }
 
     @Test
@@ -2206,11 +1977,7 @@ class RoomServiceImplTest {
           .find(null, roomGroup1Id.toString(), FileMetadataType.ROOM_AVATAR);
       verify(storagesService, times(1)).deleteFile(metadata.getId(), user2Id.toString());
       verifyNoMoreInteractions(
-          roomRepository,
-          fileMetadataRepository,
-          storagesService,
-          messageDispatcher,
-          eventDispatcher);
+          roomRepository, fileMetadataRepository, storagesService, eventDispatcher);
     }
 
     @Test
@@ -2230,8 +1997,7 @@ class RoomServiceImplTest {
           exception.getMessage());
       verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
       verifyNoMoreInteractions(roomRepository);
-      verifyNoInteractions(
-          fileMetadataRepository, storagesService, messageDispatcher, eventDispatcher);
+      verifyNoInteractions(fileMetadataRepository, storagesService, eventDispatcher);
     }
 
     @Test
@@ -2255,157 +2021,7 @@ class RoomServiceImplTest {
       verify(fileMetadataRepository, times(1))
           .find(null, roomGroup1Id.toString(), FileMetadataType.ROOM_AVATAR);
       verifyNoMoreInteractions(roomRepository, fileMetadataRepository);
-      verifyNoInteractions(storagesService, messageDispatcher, eventDispatcher);
-    }
-  }
-
-  @Nested
-  @DisplayName("Forward messages tests")
-  class ForwardMessagesTests {
-
-    @Test
-    @DisplayName("Forwards a text message")
-    void forwardMessages_textMessage() {
-      when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
-      String messageToForward =
-          "<message xmlns=\"jabber:client\" from=\"sender-id\" to=\"recipient-id\""
-              + " type=\"groupchat\"><body>this is the body of the message to forward!</body>"
-              + "</message>";
-      ForwardMessageDto forwardMessageDto =
-          ForwardMessageDto.create()
-              .originalMessage(messageToForward)
-              .originalMessageSentAt(OffsetDateTime.parse("2023-01-01T00:00:00Z"))
-              .description("this is my body");
-      roomService.forwardMessages(
-          roomGroup1Id, List.of(forwardMessageDto), UserPrincipal.create(user1Id));
-
-      verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
-      verify(messageDispatcher, times(1))
-          .forwardMessage(roomGroup1Id.toString(), user1Id.toString(), forwardMessageDto, null);
-      verify(messageDispatcher, times(1)).getAttachmentIdFromMessage(messageToForward);
-      verifyNoMoreInteractions(roomRepository, messageDispatcher);
-      verifyNoInteractions(
-          attachmentService,
-          eventDispatcher,
-          userService,
-          membersService,
-          meetingService,
-          storagesService);
-    }
-
-    @Test
-    @DisplayName("Forwards a message describing an attachment")
-    void forwardMessages_attachmentMessage() {
-      String messageToForward =
-          "<message xmlns=\"jabber:client\" from=\"sender-id\" to=\"recipient-id\""
-              + " type=\"groupchat\"><x xmlns=\"urn:xmpp:muclight:0#configuration\">"
-              + "<operation>attachmentAdded</operation>"
-              + "<attachment-id>7247c23f-1669-46ef-9a87-e8726fefb7aa</attachment-id>"
-              + "<filename>image.jpg</filename><mime-type>image/jpg</mime-type><size>1024</size>"
-              + "</x><body/></message>";
-      ForwardMessageDto forwardMessageDto =
-          ForwardMessageDto.create()
-              .originalMessage(messageToForward)
-              .originalMessageSentAt(OffsetDateTime.parse("2023-01-01T00:00:00Z"))
-              .description("this is my body");
-      FileMetadata newAttachment =
-          FileMetadata.create()
-              .id(UUID.randomUUID().toString())
-              .name("image.jpg")
-              .originalSize(1024L)
-              .mimeType("image/jpg");
-      when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
-      when(messageDispatcher.getAttachmentIdFromMessage(messageToForward))
-          .thenReturn(Optional.of("7247c23f-1669-46ef-9a87-e8726fefb7aa"));
-      when(attachmentService.copyAttachment(
-              roomGroup1,
-              UUID.fromString("7247c23f-1669-46ef-9a87-e8726fefb7aa"),
-              UserPrincipal.create(user1Id)))
-          .thenReturn(newAttachment);
-
-      roomService.forwardMessages(
-          roomGroup1Id, List.of(forwardMessageDto), UserPrincipal.create(user1Id));
-      verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
-      verify(attachmentService, times(1))
-          .copyAttachment(
-              roomGroup1,
-              UUID.fromString("7247c23f-1669-46ef-9a87-e8726fefb7aa"),
-              UserPrincipal.create(user1Id));
-      verify(messageDispatcher, times(1)).getAttachmentIdFromMessage(messageToForward);
-      verify(messageDispatcher, times(1))
-          .forwardMessage(
-              roomGroup1Id.toString(), user1Id.toString(), forwardMessageDto, newAttachment);
-      verify(messageDispatcher, times(1)).getAttachmentIdFromMessage(messageToForward);
-
-      verifyNoMoreInteractions(roomRepository, messageDispatcher, attachmentService);
-      verifyNoInteractions(
-          eventDispatcher, userService, membersService, meetingService, storagesService);
-    }
-
-    @Test
-    @DisplayName("Forwards a message describing an attachment")
-    void forwardMessages_someMessages() {
-      String message1ToForward =
-          "<message xmlns=\"jabber:client\" from=\"sender-id\" to=\"recipient-id\""
-              + " type=\"groupchat\"><body>this is the body of the message to forward!</body>"
-              + "</message>";
-      ForwardMessageDto forwardMessage1Dto =
-          ForwardMessageDto.create()
-              .originalMessage(message1ToForward)
-              .originalMessageSentAt(OffsetDateTime.parse("2023-01-01T00:00:00Z"))
-              .description("this is my body");
-
-      String message2ToForward =
-          "<message xmlns=\"jabber:client\" from=\"sender-id\" to=\"recipient-id\""
-              + " type=\"groupchat\"><x xmlns=\"urn:xmpp:muclight:0#configuration\">"
-              + "<operation>attachmentAdded</operation>"
-              + "<attachment-id>7247c23f-1669-46ef-9a87-e8726fefb7aa</attachment-id>"
-              + "<filename>image.jpg</filename><mime-type>image/jpg</mime-type><size>1024</size>"
-              + "</x><body/></message>";
-      ForwardMessageDto forwardMessage2Dto =
-          ForwardMessageDto.create()
-              .originalMessage(message2ToForward)
-              .originalMessageSentAt(OffsetDateTime.parse("2023-01-01T00:00:00Z"))
-              .description("this is my body");
-      FileMetadata newAttachment =
-          FileMetadata.create()
-              .id(UUID.randomUUID().toString())
-              .name("image.jpg")
-              .originalSize(1024L)
-              .mimeType("image/jpg");
-
-      when(roomRepository.getById(roomGroup1Id.toString())).thenReturn(Optional.of(roomGroup1));
-      when(messageDispatcher.getAttachmentIdFromMessage(message2ToForward))
-          .thenReturn(Optional.of("7247c23f-1669-46ef-9a87-e8726fefb7aa"));
-      when(attachmentService.copyAttachment(
-              roomGroup1,
-              UUID.fromString("7247c23f-1669-46ef-9a87-e8726fefb7aa"),
-              UserPrincipal.create(user1Id)))
-          .thenReturn(newAttachment);
-
-      roomService.forwardMessages(
-          roomGroup1Id,
-          List.of(forwardMessage1Dto, forwardMessage2Dto),
-          UserPrincipal.create(user1Id));
-
-      verify(roomRepository, times(1)).getById(roomGroup1Id.toString());
-      verify(attachmentService, times(1))
-          .copyAttachment(
-              roomGroup1,
-              UUID.fromString("7247c23f-1669-46ef-9a87-e8726fefb7aa"),
-              UserPrincipal.create(user1Id));
-      verify(messageDispatcher, times(1))
-          .forwardMessage(roomGroup1Id.toString(), user1Id.toString(), forwardMessage1Dto, null);
-      verify(messageDispatcher, times(1)).getAttachmentIdFromMessage(message1ToForward);
-      verify(messageDispatcher, times(1)).getAttachmentIdFromMessage(message2ToForward);
-      verify(messageDispatcher, times(1))
-          .forwardMessage(
-              roomGroup1Id.toString(), user1Id.toString(), forwardMessage2Dto, newAttachment);
-      verify(messageDispatcher, times(1)).getAttachmentIdFromMessage(message2ToForward);
-
-      verifyNoMoreInteractions(roomRepository, messageDispatcher, attachmentService);
-      verifyNoInteractions(
-          eventDispatcher, userService, membersService, meetingService, storagesService);
+      verifyNoInteractions(storagesService, eventDispatcher);
     }
   }
 }

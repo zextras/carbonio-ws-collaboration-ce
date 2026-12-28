@@ -7,9 +7,15 @@ package com.zextras.carbonio.chats.it.extensions;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zextras.carbonio.chats.core.config.ConfigName;
+import com.zextras.carbonio.chats.core.config.module.DatabaseModule;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.it.config.InMemoryConfigStore;
 import com.zextras.carbonio.chats.it.tools.CloseablePostgreSQLContainer;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.ZoneId;
+import java.util.Map;
 import java.util.Optional;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.extension.AfterEachCallback;
@@ -64,16 +70,40 @@ public class DatabaseExtension implements BeforeAllCallback, BeforeEachCallback,
               config.setPassword(DATABASE_PASSWORD);
               config.setDriverClassName(DATABASE_DRIVER);
 
+              HikariDataSource dataSource = new HikariDataSource(config);
+              ensureApplicationRoleExists(dataSource);
+
               ChatsLogger.debug("Migrating test DB...");
               return Flyway.configure()
                   .cleanDisabled(false)
                   .locations("classpath:migration/ce")
+                  .placeholders(
+                      Map.of("jvm_zone", DatabaseModule.migrationZone(ZoneId.systemDefault())))
                   .schemas("chats")
-                  .dataSource(new HikariDataSource(config))
+                  .dataSource(dataSource)
                   .validateMigrationNaming(true)
                   .load();
             },
             Flyway.class);
+  }
+
+  /**
+   * Creates the application DB role referenced by migrations (e.g. {@code ALTER ROLE
+   * "carbonio-ws-collaboration-db" ...} in V2_0_0). The role exists in deployed environments but
+   * not in the throwaway Testcontainers database, so it is created here (idempotently) before
+   * Flyway runs.
+   */
+  private void ensureApplicationRoleExists(HikariDataSource dataSource) {
+    try (Connection connection = dataSource.getConnection()) {
+      connection
+          .prepareStatement(
+              "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname ="
+                  + " 'carbonio-ws-collaboration-db') THEN CREATE ROLE"
+                  + " \"carbonio-ws-collaboration-db\"; END IF; END $$;")
+          .execute();
+    } catch (SQLException e) {
+      ChatsLogger.error("Failed to create application role for test DB", e);
+    }
   }
 
   @Override
@@ -97,6 +127,16 @@ public class DatabaseExtension implements BeforeAllCallback, BeforeEachCallback,
             flyway -> {
               ChatsLogger.debug("Cleaning up test DB...");
               flyway.clean();
+              dropV1Schema(flyway);
             });
+  }
+
+  private static void dropV1Schema(Flyway flyway) {
+    try (Connection connection = flyway.getConfiguration().getDataSource().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("DROP SCHEMA IF EXISTS chats_v1 CASCADE");
+    } catch (SQLException e) {
+      throw new IllegalStateException("Failed to drop schema chats_v1", e);
+    }
   }
 }

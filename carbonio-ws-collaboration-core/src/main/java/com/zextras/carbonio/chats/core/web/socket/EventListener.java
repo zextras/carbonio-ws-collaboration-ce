@@ -4,8 +4,8 @@
 
 package com.zextras.carbonio.chats.core.web.socket;
 
-import static com.zextras.carbonio.chats.core.web.socket.EventWebSocketSessions.userIdOf;
-import static com.zextras.carbonio.chats.core.web.socket.EventWebSocketSessions.versionOf;
+import static com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions.userIdOf;
+import static com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions.versionOf;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.google.inject.Inject;
@@ -19,6 +19,7 @@ import com.rabbitmq.client.Recoverable;
 import com.rabbitmq.client.RecoveryListener;
 import com.zextras.carbonio.chats.core.exception.EventDispatcherException;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
+import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.core.web.socket.versioning.WebsocketVersionMigrator;
 import jakarta.websocket.Session;
@@ -39,6 +40,7 @@ public class EventListener {
   private static final String VIDEO_SERVER_HEADER = "videoserver";
   private static final String VIDEO_SERVER_STARTED_HEADER = "videoserver-started";
   private static final String VIDEO_SERVER_SHUTDOWN_HEADER = "videoserver-shutdown";
+  private static final String RESYNC_HEADER = "resync";
   private static final int MAX_QUEUE_LENGTH = 10_000;
 
   private final Connection connection;
@@ -130,6 +132,8 @@ public class EventListener {
       Map<String, Object> headers = delivery.getProperties().getHeaders();
       Object videoServer = headers == null ? null : headers.get(VIDEO_SERVER_HEADER);
       if (videoServer != null) notifyVideoServerStatus(videoServer.toString(), headers);
+      else if (headers != null && headers.containsKey(RESYNC_HEADER))
+        videoServerMonitor.onEventsLost();
       else send(recipientsOf(headers), delivery.getBody());
     } catch (RuntimeException e) {
       ChatsLogger.warn("Event listener skipped an event it could not read", e);

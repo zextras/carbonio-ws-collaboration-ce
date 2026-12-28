@@ -10,10 +10,11 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
-import com.zextras.carbonio.chats.core.data.builder.IdDtoBuilder;
 import com.zextras.carbonio.chats.core.data.entity.FileMetadata;
-import com.zextras.carbonio.chats.core.data.entity.Room;
+import com.zextras.carbonio.chats.core.data.entity.Message;
 import com.zextras.carbonio.chats.core.data.model.AttachmentFilter;
+import com.zextras.carbonio.chats.core.data.model.AttachmentsPage;
+import com.zextras.carbonio.chats.core.data.model.BulkDeleteResult;
 import com.zextras.carbonio.chats.core.data.model.FileContentAndMetadata;
 import com.zextras.carbonio.chats.core.data.model.PaginationFilter;
 import com.zextras.carbonio.chats.core.data.type.FileMetadataType;
@@ -22,26 +23,26 @@ import com.zextras.carbonio.chats.core.exception.ForbiddenException;
 import com.zextras.carbonio.chats.core.exception.InternalErrorException;
 import com.zextras.carbonio.chats.core.exception.NotFoundException;
 import com.zextras.carbonio.chats.core.exception.StorageException;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcher;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.StanzaResponse;
+import com.zextras.carbonio.chats.core.infrastructure.event.mapper.TimelineItemMapper;
+import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageReceivedBroadcaster;
 import com.zextras.carbonio.chats.core.infrastructure.storage.StoragesService;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
-import com.zextras.carbonio.chats.core.mapper.AttachmentMapper;
 import com.zextras.carbonio.chats.core.repository.FileMetadataRepository;
+import com.zextras.carbonio.chats.core.repository.MessageRepository;
+import com.zextras.carbonio.chats.core.repository.MessageWriteRepository;
 import com.zextras.carbonio.chats.core.service.AttachmentService;
-import com.zextras.carbonio.chats.core.service.RoomService;
+import com.zextras.carbonio.chats.core.service.RoomAccess;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
-import com.zextras.carbonio.chats.model.AttachmentDto;
-import com.zextras.carbonio.chats.model.AttachmentsPaginationDto;
-import com.zextras.carbonio.chats.model.BulkDeleteAttachmentsResponseDto;
-import com.zextras.carbonio.chats.model.IdDto;
+import com.zextras.carbonio.chats.model.TimelineMessageDto;
 import com.zextras.carbonio.preview.sdk.PreviewClient;
 import com.zextras.carbonio.preview.sdk.QueryBuilder;
 import jakarta.annotation.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -54,29 +55,38 @@ public class AttachmentServiceImpl implements AttachmentService {
   private static final String SERVICE_TYPE_CHATS = "chats";
 
   private final FileMetadataRepository fileMetadataRepository;
-  private final AttachmentMapper attachmentMapper;
   private final StoragesService storagesService;
-  private final RoomService roomService;
-  private final MessageDispatcher messageDispatcher;
+  private final RoomAccess roomAccess;
+  private final AttachmentAccessValidator attachmentAccessValidator;
+  private final MessageWriteRepository messageWriteRepository;
+  private final MessageRepository messageRepository;
+  private final MessageReceivedBroadcaster messageReceivedBroadcaster;
+  private final TimelineItemMapper timelineItemMapper;
   private final ObjectMapper objectMapper;
   private final PreviewClient previewClient;
 
   @Inject
   public AttachmentServiceImpl(
       FileMetadataRepository fileMetadataRepository,
-      AttachmentMapper attachmentMapper,
       StoragesService storagesService,
-      RoomService roomService,
-      MessageDispatcher messageDispatcher,
+      RoomAccess roomAccess,
+      MessageWriteRepository messageWriteRepository,
+      MessageRepository messageRepository,
+      MessageReceivedBroadcaster messageReceivedBroadcaster,
+      TimelineItemMapper timelineItemMapper,
       ObjectMapper objectMapper,
-      PreviewClient previewClient) {
+      PreviewClient previewClient,
+      AttachmentAccessValidator attachmentAccessValidator) {
     this.fileMetadataRepository = fileMetadataRepository;
-    this.attachmentMapper = attachmentMapper;
     this.storagesService = storagesService;
-    this.roomService = roomService;
-    this.messageDispatcher = messageDispatcher;
+    this.roomAccess = roomAccess;
+    this.messageWriteRepository = messageWriteRepository;
+    this.messageRepository = messageRepository;
+    this.messageReceivedBroadcaster = messageReceivedBroadcaster;
+    this.timelineItemMapper = timelineItemMapper;
     this.objectMapper = objectMapper;
     this.previewClient = previewClient;
+    this.attachmentAccessValidator = attachmentAccessValidator;
   }
 
   @Override
@@ -86,19 +96,19 @@ public class AttachmentServiceImpl implements AttachmentService {
             .getById(fileId.toString())
             .orElseThrow(
                 () -> new NotFoundException(String.format("Attachment '%s' not found", fileId)));
-    roomService.getRoomAndValidateUser(UUID.fromString(metadata.getRoomId()), currentUser, false);
+    attachmentAccessValidator.validate(metadata, currentUser);
     return new FileContentAndMetadata(
         storagesService.getFileStreamById(metadata.getId(), metadata.getUserId()), metadata);
   }
 
   @Override
-  public AttachmentsPaginationDto getAttachmentInfoByRoomId(
+  public AttachmentsPage getAttachmentInfoByRoomId(
       UUID roomId,
       Integer limit,
       @Nullable String cursor,
       @Nullable AttachmentFilter attachmentFilter,
       UserPrincipal currentUser) {
-    roomService.getRoomAndValidateUser(roomId, currentUser, false);
+    roomAccess.requireMember(roomId, currentUser);
     PaginationFilter paginationFilter = null;
     if (cursor != null) {
       try {
@@ -128,11 +138,10 @@ public class AttachmentServiceImpl implements AttachmentService {
     long total =
         fileMetadataRepository.countByRoomIdAndType(
             roomId.toString(), FileMetadataType.ATTACHMENT, attachmentFilter);
-    return AttachmentsPaginationDto.create()
-        .total(total)
-        .attachments(
-            attachmentMapper.ent2dto(metadataList.subList(0, min(limit, metadataList.size()))))
-        .cursor(createNextCursor(metadataList, limit, attachmentFilter).orElse(null));
+    return new AttachmentsPage(
+        total,
+        metadataList.subList(0, min(limit, metadataList.size())),
+        createNextCursor(metadataList, limit, attachmentFilter).orElse(null));
   }
 
   private Optional<String> createNextCursor(
@@ -158,114 +167,60 @@ public class AttachmentServiceImpl implements AttachmentService {
   }
 
   @Override
-  public AttachmentDto getAttachmentInfoById(UUID fileId, UserPrincipal currentUser) {
+  public List<FileMetadata> getAttachmentsInfoByIds(List<String> fileIds) {
+    return fileMetadataRepository.getByIds(fileIds);
+  }
+
+  @Override
+  public FileMetadata getAttachmentInfoById(UUID fileId, UserPrincipal currentUser) {
     FileMetadata metadata =
         fileMetadataRepository
             .getById(fileId.toString())
             .orElseThrow(
                 () -> new NotFoundException(String.format("Attachment '%s' not found", fileId)));
-    roomService.getRoomAndValidateUser(UUID.fromString(metadata.getRoomId()), currentUser, false);
-    return attachmentMapper.ent2dto(metadata);
+    attachmentAccessValidator.validate(metadata, currentUser);
+    return metadata;
   }
 
   @Override
-  public IdDto addAttachment(
+  public Message addAttachment(
       UUID roomId,
       InputStream file,
       String mimeType,
       Long contentLength,
       String fileName,
       String description,
-      @Nullable String messageId,
       @Nullable String replyId,
       @Nullable String area,
+      @Nullable String tempId,
+      String messageId,
       UserPrincipal currentUser) {
-    roomService.getRoomAndValidateUser(roomId, currentUser, false);
-
     UUID fileId = UUID.randomUUID();
-    FileMetadata metadata =
-        FileMetadata.create()
-            .id(fileId.toString())
-            .name(fileName)
-            .originalSize(contentLength)
-            .mimeType(mimeType)
-            .type(FileMetadataType.ATTACHMENT)
-            .userId(currentUser.getId())
-            .roomId(roomId.toString())
-            .messageId(messageId);
     storagesService.saveFile(file, fileId.toString(), currentUser.getId(), contentLength);
-    StanzaResponse stanzaResponse =
-        messageDispatcher.sendAttachment(
-            roomId.toString(),
-            currentUser.getId(),
-            fileId.toString(),
-            fileName,
-            mimeType,
-            contentLength,
-            description,
-            messageId,
-            replyId,
-            area);
-    fileMetadataRepository.save(metadata.stanzaId(stanzaResponse.stanzaId()));
-    // Q3: lazy generation on first view — no upload trigger. Preview will enqueue and generate
-    // when the client first calls GET /preview/video/... and preview returns 202.
-    return IdDtoBuilder.create().id(fileId).build();
-  }
-
-  @Override
-  public FileMetadata copyAttachment(
-      Room destinationRoom, UUID originalAttachmentId, UserPrincipal currentUser) {
-    FileMetadata sourceMetadata =
-        fileMetadataRepository
-            .getById(originalAttachmentId.toString())
-            .orElseThrow(
-                () ->
-                    new NotFoundException(
-                        String.format("Attachment '%s' not found", originalAttachmentId)));
-    roomService.getRoomAndValidateUser(
-        UUID.fromString(sourceMetadata.getRoomId()), currentUser, false);
-    FileMetadata metadata =
-        FileMetadata.create()
-            .id(UUID.randomUUID().toString())
-            .name(sourceMetadata.getName())
-            .originalSize(sourceMetadata.getOriginalSize())
-            .mimeType(sourceMetadata.getMimeType())
-            .type(FileMetadataType.ATTACHMENT)
-            .userId(currentUser.getId())
-            .roomId(destinationRoom.getId());
-    storagesService.copyFile(
-        sourceMetadata.getId(), sourceMetadata.getUserId(), metadata.getId(), currentUser.getId());
-    fileMetadataRepository.save(metadata);
-    // Fire-and-forget: copy the video preview frame in preview service, off the request thread so a
-    // slow/unreachable previewer can't stall the copy response. If the source is not READY (no
-    // preview yet / still generating) preview returns 404 which we silently swallow — the copy's
-    // preview will be generated lazily on first view.
-    if (sourceMetadata.getMimeType() != null
-        && sourceMetadata.getMimeType().startsWith(VIDEO_MIME_PREFIX)) {
-      CompletableFuture.runAsync(
-          () -> {
-            try {
-              previewClient.copyVideoPreview(
-                  new QueryBuilder()
-                      .fileId(sourceMetadata.getId())
-                      .version(0)
-                      .serviceType(SERVICE_TYPE_CHATS)
-                      .ownerId(sourceMetadata.getUserId())
-                      .build(),
-                  metadata.getId(),
-                  currentUser.getId());
-            } catch (Exception e) {
-              ChatsLogger.warn(
-                  "Failed to copy video preview for attachment "
-                      + originalAttachmentId
-                      + " → "
-                      + metadata.getId()
-                      + ": "
-                      + e.getMessage());
-            }
-          });
+    Message message;
+    try {
+      message =
+          sendAttachment(
+              roomId.toString(),
+              currentUser.getId(),
+              fileId.toString(),
+              fileName,
+              mimeType,
+              contentLength,
+              description,
+              replyId,
+              area,
+              tempId,
+              messageId);
+    } catch (RuntimeException e) {
+      try {
+        storagesService.deleteFile(fileId.toString(), currentUser.getId());
+      } catch (Exception cleanup) {
+        ChatsLogger.warn("Failed to delete orphan attachment blob: " + cleanup.getMessage());
+      }
+      throw e;
     }
-    return metadata;
+    return message;
   }
 
   @Override
@@ -275,7 +230,7 @@ public class AttachmentServiceImpl implements AttachmentService {
             .getById(fileId.toString())
             .orElseThrow(
                 () -> new NotFoundException(String.format("Attachment '%s' not found", fileId)));
-    roomService.getRoomAndValidateUser(UUID.fromString(metadata.getRoomId()), currentUser, false);
+    roomAccess.requireMember(UUID.fromString(metadata.getRoomId()), currentUser);
     if (!currentUser.getId().equals(metadata.getUserId())) {
       throw new ForbiddenException(
           String.format("User '%s' can not delete attachment '%s'", currentUser.getId(), fileId));
@@ -290,20 +245,12 @@ public class AttachmentServiceImpl implements AttachmentService {
   }
 
   @Override
-  public void deleteAttachmentsByRoomId(UUID roomId, UserPrincipal currentUser) {
+  public void deleteAttachmentsByIds(List<String> allIds, UserPrincipal currentUser) {
     try {
-      List<String> allIds =
-          fileMetadataRepository.getIdsByRoomIdAndType(
-              roomId.toString(), FileMetadataType.ATTACHMENT);
       List<String> failedIds = storagesService.deleteFileList(allIds, currentUser.getId());
       if (!failedIds.isEmpty()) {
         ChatsLogger.warn(
-            "Failed to delete "
-                + failedIds.size()
-                + " attachment(s) from storage for room "
-                + roomId
-                + ": "
-                + failedIds);
+            "Failed to delete " + failedIds.size() + " attachment(s) from storage: " + failedIds);
       }
       List<String> successIds = allIds.stream().filter(id -> !failedIds.contains(id)).toList();
       fileMetadataRepository.deleteByIds(successIds);
@@ -314,14 +261,36 @@ public class AttachmentServiceImpl implements AttachmentService {
         deleteVideoPreviewSilently(id, currentUser.getId());
       }
     } catch (StorageException e) {
-      ChatsLogger.warn("Error while deleting attachments of room " + roomId, e);
+      ChatsLogger.warn("Error while deleting attachments " + allIds, e);
     }
   }
 
   @Override
-  public BulkDeleteAttachmentsResponseDto bulkDeleteRoomAttachments(
+  public void deleteAttachmentFiles(List<String> fileIds, UserPrincipal currentUser) {
+    if (fileIds.isEmpty()) {
+      return;
+    }
+    try {
+      List<String> failedIds = storagesService.deleteFileList(fileIds, currentUser.getId());
+      if (!failedIds.isEmpty()) {
+        ChatsLogger.warn(
+            "Failed to delete "
+                + failedIds.size()
+                + " attachment file(s) from storage: "
+                + failedIds);
+      }
+      fileIds.stream()
+          .filter(id -> !failedIds.contains(id))
+          .forEach(id -> deleteVideoPreviewSilently(id, currentUser.getId()));
+    } catch (Exception e) {
+      ChatsLogger.warn("Error while deleting attachment files " + fileIds, e);
+    }
+  }
+
+  @Override
+  public BulkDeleteResult bulkDeleteRoomAttachments(
       UUID roomId, List<UUID> fileIds, UserPrincipal currentUser) {
-    roomService.getRoomAndValidateUser(roomId, currentUser, false);
+    roomAccess.requireMember(roomId, currentUser);
     List<String> fileIdStrings = fileIds.stream().map(UUID::toString).collect(Collectors.toList());
     List<String> accessibleIds =
         fileMetadataRepository.getIdsByIdsAndRoomIdAndUserId(
@@ -339,16 +308,126 @@ public class AttachmentServiceImpl implements AttachmentService {
               + ": "
               + failedIds);
     }
-    List<String> successIds = fileIdStrings.stream().filter(id -> !failedIds.contains(id)).toList();
+    List<String> successIds =
+        fileIdStrings.stream().filter(id -> !failedIds.contains(id)).collect(Collectors.toList());
     fileMetadataRepository.deleteByIds(successIds);
     // Fire-and-forget: delete video previews for successfully deleted attachments. Owner id is
     // the current user (all are owned by them per the accessibleIds check above).
     for (String id : successIds) {
       deleteVideoPreviewSilently(id, currentUser.getId());
     }
-    return BulkDeleteAttachmentsResponseDto.create()
-        .successIds(successIds.stream().map(UUID::fromString).toList())
-        .failedIds(failedIds.stream().map(UUID::fromString).toList());
+    return new BulkDeleteResult(
+        successIds.stream().map(UUID::fromString).toList(),
+        failedIds.stream().map(UUID::fromString).toList());
+  }
+
+  @Override
+  public void copyVideoPreview(FileMetadata source, String copyId, String copyOwnerId) {
+    if (source.getMimeType() == null || !source.getMimeType().startsWith(VIDEO_MIME_PREFIX)) {
+      return;
+    }
+    CompletableFuture.runAsync(
+        () -> {
+          try {
+            previewClient.copyVideoPreview(
+                new QueryBuilder()
+                    .fileId(source.getId())
+                    .version(0)
+                    .serviceType(SERVICE_TYPE_CHATS)
+                    .ownerId(source.getUserId())
+                    .build(),
+                copyId,
+                copyOwnerId);
+          } catch (Exception e) {
+            ChatsLogger.warn(
+                "Failed to copy video preview for attachment "
+                    + source.getId()
+                    + " → "
+                    + copyId
+                    + ": "
+                    + e.getMessage());
+          }
+        });
+  }
+
+  private Message sendAttachment(
+      String roomId,
+      String senderId,
+      String fileId,
+      String fileName,
+      String mimeType,
+      long originalSize,
+      String description,
+      @Nullable String replyId,
+      @Nullable String area,
+      @Nullable String tempId,
+      String messageId) {
+    String text = description != null ? description : "";
+
+    FileMetadata metadata =
+        FileMetadata.create()
+            .id(fileId)
+            .name(fileName)
+            .originalSize(originalSize)
+            .mimeType(mimeType)
+            .type(FileMetadataType.ATTACHMENT)
+            .userId(senderId)
+            .roomId(roomId)
+            .messageId(messageId)
+            .area(area);
+    fileMetadataRepository.save(metadata);
+    MessageWriteRepository.SendResult sent;
+    try {
+      sent = messageWriteRepository.sendMessage(roomId, senderId, text, messageId, replyId, fileId);
+      if (sent.status() != MessageWriteRepository.SendStatus.SENT) {
+        throw rejectedAttachmentMessage(sent.status(), roomId, senderId, replyId);
+      }
+    } catch (RuntimeException e) {
+      fileMetadataRepository.delete(metadata);
+      throw e;
+    }
+    Message message =
+        Message.create()
+            .id(messageId)
+            .roomId(roomId)
+            .senderId(senderId)
+            .text(text)
+            .replyToId(replyId)
+            .attachmentId(fileId)
+            .createdAt(sent.createdAt());
+
+    try {
+      Map<String, FileMetadata> attachmentsById = new HashMap<>();
+      attachmentsById.put(fileId, metadata);
+      TimelineMessageDto messageDto =
+          timelineItemMapper.baseMessageFields(message, attachmentsById);
+      if (replyId != null) {
+        messageRepository
+            .getById(replyId)
+            .ifPresent(
+                replied -> {
+                  if (replied.getAttachmentId() != null) {
+                    fileMetadataRepository
+                        .getById(replied.getAttachmentId())
+                        .ifPresent(meta -> attachmentsById.put(meta.getId(), meta));
+                  }
+                  messageDto.repliedMessage(
+                      timelineItemMapper.baseMessageFields(replied, attachmentsById));
+                });
+      }
+      messageReceivedBroadcaster.broadcast(roomId, messageDto, tempId);
+    } catch (Exception e) {
+      ChatsLogger.warn("Error broadcasting attachment message: " + e.getMessage());
+    }
+    return message;
+  }
+
+  private static RuntimeException rejectedAttachmentMessage(
+      MessageWriteRepository.SendStatus status, String roomId, String senderId, String replyId) {
+    return status == MessageWriteRepository.SendStatus.REPLY_NOT_FOUND
+        ? new NotFoundException(String.format("Reply target '%s' not found", replyId))
+        : new ForbiddenException(
+            String.format("User '%s' is not a member of room '%s'", senderId, roomId));
   }
 
   /**

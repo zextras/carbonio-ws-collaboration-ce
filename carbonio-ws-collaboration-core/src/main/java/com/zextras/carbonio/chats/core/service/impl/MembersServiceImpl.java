@@ -12,101 +12,122 @@ import com.zextras.carbonio.async.model.RoomMemberRemoved;
 import com.zextras.carbonio.async.model.RoomOwnerDemoted;
 import com.zextras.carbonio.async.model.RoomOwnerPromoted;
 import com.zextras.carbonio.chats.core.data.entity.Room;
-import com.zextras.carbonio.chats.core.data.entity.RoomUserSettings;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
 import com.zextras.carbonio.chats.core.data.entity.SubscriptionId;
+import com.zextras.carbonio.chats.core.data.entity.SystemEvent;
+import com.zextras.carbonio.chats.core.data.model.InsertedMember;
+import com.zextras.carbonio.chats.core.data.type.RoomType;
 import com.zextras.carbonio.chats.core.exception.BadRequestException;
 import com.zextras.carbonio.chats.core.exception.ForbiddenException;
 import com.zextras.carbonio.chats.core.exception.NotFoundException;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcher;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageType;
-import com.zextras.carbonio.chats.core.mapper.SubscriptionMapper;
 import com.zextras.carbonio.chats.core.repository.RoomUserSettingsRepository;
 import com.zextras.carbonio.chats.core.repository.SubscriptionRepository;
-import com.zextras.carbonio.chats.core.service.MeetingService;
+import com.zextras.carbonio.chats.core.service.ChatMessageService;
 import com.zextras.carbonio.chats.core.service.MembersService;
-import com.zextras.carbonio.chats.core.service.ParticipantService;
-import com.zextras.carbonio.chats.core.service.RoomService;
+import com.zextras.carbonio.chats.core.service.RoomAccess;
 import com.zextras.carbonio.chats.core.service.UserService;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
 import com.zextras.carbonio.chats.model.MemberDto;
-import com.zextras.carbonio.chats.model.MemberInsertedDto;
 import com.zextras.carbonio.chats.model.MemberToInsertDto;
-import com.zextras.carbonio.chats.model.RoomTypeDto;
-import java.time.OffsetDateTime;
+import io.ebean.annotation.Transactional;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 @Singleton
 public class MembersServiceImpl implements MembersService {
 
-  private final RoomService roomService;
+  private final RoomAccess roomAccess;
   private final SubscriptionRepository subscriptionRepository;
   private final RoomUserSettingsRepository roomUserSettingsRepository;
   private final EventDispatcher eventDispatcher;
-  private final SubscriptionMapper subscriptionMapper;
   private final UserService userService;
-  private final MessageDispatcher messageDispatcher;
-  private final MeetingService meetingService;
-  private final ParticipantService participantService;
+  private final ChatMessageService chatMessageService;
+  private final SystemEventContentFactory systemEventContentFactory;
 
   @Inject
   public MembersServiceImpl(
-      RoomService roomService,
+      RoomAccess roomAccess,
       SubscriptionRepository subscriptionRepository,
       RoomUserSettingsRepository roomUserSettingsRepository,
       EventDispatcher eventDispatcher,
-      SubscriptionMapper subscriptionMapper,
       UserService userService,
-      MessageDispatcher messageDispatcher,
-      MeetingService meetingService,
-      ParticipantService participantService) {
-    this.roomService = roomService;
+      ChatMessageService chatMessageService,
+      SystemEventContentFactory systemEventContentFactory) {
+    this.roomAccess = roomAccess;
     this.subscriptionRepository = subscriptionRepository;
     this.roomUserSettingsRepository = roomUserSettingsRepository;
     this.eventDispatcher = eventDispatcher;
-    this.subscriptionMapper = subscriptionMapper;
     this.userService = userService;
-    this.messageDispatcher = messageDispatcher;
-    this.meetingService = meetingService;
-    this.participantService = participantService;
+    this.chatMessageService = chatMessageService;
+    this.systemEventContentFactory = systemEventContentFactory;
   }
 
   @Override
-  public List<MemberInsertedDto> insertRoomMembers(
+  public List<InsertedMember> insertRoomMembers(
       UUID roomId, List<MemberToInsertDto> membersToInsert, UserPrincipal currentUser) {
-    List<UUID> memberIds = extractUniqueMemberIds(membersToInsert);
-    Room room = roomService.getRoomAndValidateUser(roomId, currentUser, true);
+    List<MemberToInsertDto> uniqueMembers = deduplicate(membersToInsert);
+    List<UUID> memberIds = uniqueMembers.stream().map(MemberToInsertDto::getUserId).toList();
+    Room room = roomAccess.loadForOwner(roomId, currentUser);
 
     validateMemberPresence(memberIds, room);
     validateUserExistence(memberIds, currentUser);
 
-    OffsetDateTime currentDateTime = OffsetDateTime.now();
-    List<MemberInsertedDto> membersInserted = new ArrayList<>();
-    for (MemberToInsertDto member : membersToInsert) {
-      addMemberToRoom(member.getUserId().toString(), room, currentUser.getId());
-      MemberInsertedDto memberInsertedDto = processRoomSubscription(room, member, currentDateTime);
+    List<AddedMember> addedMembers = persistAddedMembers(room, uniqueMembers, currentUser);
 
-      membersInserted.add(memberInsertedDto);
+    List<String> receivers = room.getSubscriptions().stream().map(Subscription::getUserId).toList();
+    for (AddedMember added : addedMembers) {
       eventDispatcher.sendToUserExchange(
-          room.getSubscriptions().stream().map(Subscription::getUserId).toList(),
+          receivers,
           RoomMemberAdded.create()
               .roomId(UUID.fromString(room.getId()))
-              .userId(member.getUserId())
-              .isOwner(member.isOwner())
-              .type(EventType.ROOM_MEMBER_ADDED)
-              .sentDate(OffsetDateTime.now()));
+              .userId(added.member().getUserId())
+              .isOwner(added.member().isOwner())
+              .addedBy(UUID.fromString(added.systemEvent().getActorId()))
+              .systemEventId(added.systemEvent().getId())
+              .systemEventCreatedAt(added.systemEvent().getCreatedAt())
+              .type(EventType.ROOM_MEMBER_ADDED));
     }
-    return membersInserted;
+
+    return addedMembers.stream().map(AddedMember::inserted).toList();
   }
 
-  private List<UUID> extractUniqueMemberIds(List<MemberToInsertDto> membersToInsert) {
-    return new ArrayList<>(
-        new HashSet<>(membersToInsert.stream().map(MemberToInsertDto::getUserId).toList()));
+  private record AddedMember(
+      MemberToInsertDto member, InsertedMember inserted, SystemEvent systemEvent) {}
+
+  @Transactional
+  private List<AddedMember> persistAddedMembers(
+      Room room, List<MemberToInsertDto> members, UserPrincipal currentUser) {
+    List<InsertedMember> inserted = new ArrayList<>();
+    for (MemberToInsertDto member : members) {
+      inserted.add(processRoomSubscription(room, member));
+    }
+    List<AddedMember> addedMembers = new ArrayList<>();
+    for (int i = 0; i < members.size(); i++) {
+      MemberToInsertDto member = members.get(i);
+      SystemEvent systemEvent =
+          SystemEvent.create()
+              .id(UUID.randomUUID().toString())
+              .roomId(room.getId())
+              .type("MEMBER_ADDED")
+              .actorId(currentUser.getId())
+              .content(
+                  systemEventContentFactory.memberAdded(
+                      currentUser.getId(), List.of(member.getUserId().toString())));
+      chatMessageService.insertSystemEvent(systemEvent);
+      addedMembers.add(new AddedMember(member, inserted.get(i), systemEvent));
+    }
+    return addedMembers;
+  }
+
+  private static List<MemberToInsertDto> deduplicate(List<MemberToInsertDto> membersToInsert) {
+    Map<UUID, MemberToInsertDto> byUserId = new LinkedHashMap<>();
+    membersToInsert.forEach(member -> byUserId.putIfAbsent(member.getUserId(), member));
+    return List.copyOf(byUserId.values());
   }
 
   private static void validateMemberPresence(List<UUID> memberIds, Room room) {
@@ -132,14 +153,7 @@ public class MembersServiceImpl implements MembersService {
             });
   }
 
-  private void addMemberToRoom(String memberId, Room room, String currentUserId) {
-    messageDispatcher.addRoomMember(room.getId(), currentUserId, memberId);
-    messageDispatcher.sendAffiliationMessage(
-        room.getId(), currentUserId, memberId, MessageType.MEMBER_ADDED);
-  }
-
-  private MemberInsertedDto processRoomSubscription(
-      Room room, MemberToInsertDto member, OffsetDateTime dateTime) {
+  private InsertedMember processRoomSubscription(Room room, MemberToInsertDto member) {
     Subscription subscription =
         subscriptionRepository.insert(
             Subscription.create()
@@ -147,110 +161,78 @@ public class MembersServiceImpl implements MembersService {
                 .userId(member.getUserId().toString())
                 .owner(member.isOwner())
                 .external(member.isExternal())
-                .temporary(member.isTemporary())
-                .joinedAt(dateTime));
+                .temporary(member.isTemporary()));
     room.getSubscriptions().add(subscription);
 
-    processRoomUserSettings(room, member, dateTime);
-
-    MemberInsertedDto memberInsertedDto =
-        MemberInsertedDto.create().userId(member.getUserId()).owner(member.isOwner());
-
-    return member.isHistoryCleared() ? memberInsertedDto.clearedAt(dateTime) : memberInsertedDto;
-  }
-
-  private void processRoomUserSettings(
-      Room room, MemberToInsertDto member, OffsetDateTime dateTime) {
     if (member.isHistoryCleared()) {
-      RoomUserSettings settings =
-          roomUserSettingsRepository
-              .getByRoomIdAndUserId(room.getId(), member.getUserId().toString())
-              .orElseGet(() -> RoomUserSettings.create(room, member.getUserId().toString()));
-
-      settings.clearedAt(dateTime);
-      roomUserSettingsRepository.save(settings);
+      return new InsertedMember(
+          member.getUserId(),
+          member.isOwner(),
+          roomUserSettingsRepository.setClearedAtNow(room.getId(), member.getUserId().toString()));
     }
-  }
-
-  @Override
-  public void deleteRoomMember(UUID roomId, UUID userId, UserPrincipal currentUser) {
-    Room room =
-        roomService.getRoomAndValidateUser(
-            roomId, currentUser, !currentUser.getUUID().equals(userId));
-    validateUserMemberShip(userId, currentUser, room);
-    if (room.getMeetingId() != null) {
-      meetingService
-          .getMeetingEntity(UUID.fromString(room.getMeetingId()))
-          .ifPresent(meeting -> participantService.removeMeetingParticipant(meeting, room, userId));
-    }
-    validateLastRoomOwner(userId.toString(), room);
-    deleteRoomMember(userId.toString(), room);
-    // delete room if it's the last member
-    if (room.getSubscriptions().size() == 1) {
-      roomService.deleteRoom(roomId, currentUser);
-    }
-  }
-
-  private static void validateUserMemberShip(UUID userId, UserPrincipal currentUser, Room room) {
-    if (!currentUser.getUUID().equals(userId)
-        && room.getSubscriptions().stream()
-            .noneMatch(s -> s.getUserId().equals(userId.toString()))) {
-      throw new NotFoundException("The user is not a room member");
-    }
+    return new InsertedMember(member.getUserId(), member.isOwner(), null);
   }
 
   @Override
   public void deleteRoomMember(String userId, Room room) {
-    removeRoomMember(userId, room);
+    String firstOwnerId =
+        room.getSubscriptions().stream()
+            .filter(Subscription::isOwner)
+            .map(Subscription::getUserId)
+            .findFirst()
+            .orElseThrow();
+    deleteRoomMember(userId, room, firstOwnerId);
+  }
+
+  @Override
+  public void deleteRoomMember(String userId, Room room, String removedBy) {
+    List<String> receivers = room.getSubscriptions().stream().map(Subscription::getUserId).toList();
+    removeMemberData(userId, room);
+    persistAndDispatchMemberRemoved(receivers, room, userId, removedBy);
+  }
+
+  private void persistAndDispatchMemberRemoved(
+      List<String> receivers, Room room, String removedUserId, String actorId) {
+    SystemEvent systemEvent =
+        SystemEvent.create()
+            .id(UUID.randomUUID().toString())
+            .roomId(room.getId())
+            .type("MEMBER_REMOVED")
+            .actorId(actorId)
+            .content(systemEventContentFactory.memberRemoved(actorId, removedUserId));
+    chatMessageService.insertSystemEvent(systemEvent);
+    dispatchMemberRemoved(receivers, room, removedUserId, systemEvent);
+  }
+
+  private void removeMemberData(String userId, Room room) {
     roomUserSettingsRepository
         .getByRoomIdAndUserId(room.getId(), userId)
         .ifPresent(roomUserSettingsRepository::delete);
     subscriptionRepository.delete(room.getId(), userId);
+  }
+
+  private void dispatchMemberRemoved(
+      List<String> receivers, Room room, String userId, SystemEvent systemEvent) {
     eventDispatcher.sendToUserExchange(
-        room.getSubscriptions().stream().map(Subscription::getUserId).toList(),
+        receivers,
         RoomMemberRemoved.create()
             .roomId(UUID.fromString(room.getId()))
             .userId(UUID.fromString(userId))
-            .type(EventType.ROOM_MEMBER_REMOVED)
-            .sentDate(OffsetDateTime.now()));
-  }
-
-  private void validateLastRoomOwner(String userId, Room room) {
-    List<String> owners =
-        room.getSubscriptions().stream()
-            .filter(Subscription::isOwner)
-            .map(Subscription::getUserId)
-            .toList();
-    if (owners.size() == 1
-        && owners.getFirst().equals(userId)
-        && room.getSubscriptions().size() > 1) {
-      throw new BadRequestException("Last owner can't leave the room");
-    }
-  }
-
-  private void removeRoomMember(String memberId, Room room) {
-    String ownerId =
-        room.getSubscriptions().stream()
-            .filter(Subscription::isOwner)
-            .map(Subscription::getUserId)
-            .toList()
-            .getFirst();
-
-    messageDispatcher.removeRoomMember(room.getId(), memberId);
-    messageDispatcher.sendAffiliationMessage(
-        room.getId(), ownerId, memberId, MessageType.MEMBER_REMOVED);
+            .removedBy(UUID.fromString(systemEvent.getActorId()))
+            .systemEventId(systemEvent.getId())
+            .systemEventCreatedAt(systemEvent.getCreatedAt())
+            .type(EventType.ROOM_MEMBER_REMOVED));
   }
 
   @Override
-  public List<MemberDto> getRoomMembers(UUID roomId, UserPrincipal currentUser) {
-    Room room = roomService.getRoomAndValidateUser(roomId, currentUser, false);
-    return subscriptionMapper.ent2memberDto(room.getSubscriptions());
+  public List<Subscription> getRoomMembers(UUID roomId, UserPrincipal currentUser) {
+    return roomAccess.loadForMember(roomId, currentUser).getSubscriptions();
   }
 
   @Override
   public void promoteMemberToOwner(UUID roomId, UUID userId, UserPrincipal currentUser) {
     validateUserRequest(userId, currentUser);
-    Room room = roomService.getRoomAndValidateUser(roomId, currentUser, true);
+    Room room = roomAccess.loadForOwner(roomId, currentUser);
     Subscription subscription = getSubscriptionFromRoom(userId, room);
     subscription.owner(true);
     subscriptionRepository.update(subscription);
@@ -259,24 +241,19 @@ public class MembersServiceImpl implements MembersService {
         RoomOwnerPromoted.create()
             .roomId(roomId)
             .userId(userId)
-            .type(EventType.ROOM_OWNER_PROMOTED)
-            .sentDate(OffsetDateTime.now()));
+            .type(EventType.ROOM_OWNER_PROMOTED));
   }
 
   @Override
   public void demoteOwnerToMember(UUID roomId, UUID userId, UserPrincipal currentUser) {
     validateUserRequest(userId, currentUser);
-    Room room = roomService.getRoomAndValidateUser(roomId, currentUser, true);
+    Room room = roomAccess.loadForOwner(roomId, currentUser);
     Subscription subscription = getSubscriptionFromRoom(userId, room);
     subscription.owner(false);
     subscriptionRepository.update(subscription);
     eventDispatcher.sendToUserExchange(
         room.getSubscriptions().stream().map(Subscription::getUserId).toList(),
-        RoomOwnerDemoted.create()
-            .roomId(roomId)
-            .userId(userId)
-            .type(EventType.ROOM_OWNER_DEMOTED)
-            .sentDate(OffsetDateTime.now()));
+        RoomOwnerDemoted.create().roomId(roomId).userId(userId).type(EventType.ROOM_OWNER_DEMOTED));
   }
 
   private static Subscription getSubscriptionFromRoom(UUID userId, Room room) {
@@ -296,10 +273,10 @@ public class MembersServiceImpl implements MembersService {
   }
 
   @Override
-  public List<MemberDto> updateRoomOwners(
+  public List<Subscription> updateRoomOwners(
       UUID roomId, List<MemberDto> members, UserPrincipal currentUser) {
     validateUserRequest(members, currentUser);
-    Room room = roomService.getRoomAndValidateUser(roomId, currentUser, true);
+    Room room = roomAccess.loadForOwner(roomId, currentUser);
 
     List<Subscription> subscriptionsToUpdate = new ArrayList<>();
     for (MemberDto member : members) {
@@ -310,13 +287,7 @@ public class MembersServiceImpl implements MembersService {
     List<Subscription> subscriptionsUpdated =
         subscriptionRepository.updateAll(subscriptionsToUpdate);
     sendOwnersUpdates(roomId, subscriptionsToUpdate, room);
-    return subscriptionsUpdated.stream()
-        .map(
-            subscription ->
-                new MemberDto()
-                    .userId(UUID.fromString(subscription.getUserId()))
-                    .owner(subscription.isOwner()))
-        .toList();
+    return subscriptionsUpdated;
   }
 
   private void sendOwnersUpdates(UUID roomId, List<Subscription> subscriptionsToUpdate, Room room) {
@@ -328,9 +299,11 @@ public class MembersServiceImpl implements MembersService {
                     ? RoomOwnerPromoted.create()
                         .roomId(roomId)
                         .userId(UUID.fromString(subscription.getUserId()))
+                        .type(EventType.ROOM_OWNER_PROMOTED)
                     : RoomOwnerDemoted.create()
                         .roomId(roomId)
-                        .userId(UUID.fromString(subscription.getUserId()))));
+                        .userId(UUID.fromString(subscription.getUserId()))
+                        .type(EventType.ROOM_OWNER_DEMOTED)));
   }
 
   private static void validateUserRequest(List<MemberDto> members, UserPrincipal currentUser) {
@@ -354,8 +327,8 @@ public class MembersServiceImpl implements MembersService {
                     .userId(member.getUserId().toString())
                     .room(room)
                     // When we have a one-to-one, both members are owners
-                    .owner(member.isOwner() || RoomTypeDto.ONE_TO_ONE.equals(room.getType()))
-                    .joinedAt(OffsetDateTime.now()))
+                    .owner(member.isOwner() || RoomType.ONE_TO_ONE.equals(room.getType())))
+        .map(subscriptionRepository::insert)
         .toList();
   }
 }

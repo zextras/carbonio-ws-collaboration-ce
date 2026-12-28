@@ -19,13 +19,12 @@ import com.zextras.carbonio.async.model.DomainEvent;
 import com.zextras.carbonio.async.model.EventType;
 import com.zextras.carbonio.chats.core.infrastructure.event.impl.EventDispatcherRabbitMq;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
+import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
+import com.zextras.carbonio.chats.core.infrastructure.websocket.SessionPingManager;
 import com.zextras.carbonio.chats.core.web.socket.EventListener;
-import com.zextras.carbonio.chats.core.web.socket.EventWebSocketSessions;
-import com.zextras.carbonio.chats.core.web.socket.SessionPingManager;
 import com.zextras.carbonio.chats.core.web.socket.versioning.WebsocketVersionMigrator;
 import com.zextras.carbonio.chats.it.extensions.RabbitMqExtension;
 import com.zextras.carbonio.chats.it.tools.RabbitMqBroker;
-import jakarta.servlet.http.HttpSession;
 import jakarta.websocket.RemoteEndpoint;
 import jakarta.websocket.Session;
 import java.time.Duration;
@@ -94,10 +93,8 @@ class UserEventRoutingIT {
 
   private static RemoteEndpoint.Async connect(Instance instance, String sessionId, String userId) {
     Session session = mock(Session.class);
-    HttpSession httpSession = mock(HttpSession.class);
     Map<String, Object> userProps = new HashMap<>();
-    userProps.put(HttpSession.class.getName(), httpSession);
-    when(httpSession.getAttribute("userId")).thenReturn(userId);
+    userProps.put(EventWebSocketSessions.USER_ID_PROPERTY, userId);
     when(session.getUserProperties()).thenReturn(userProps);
     when(session.getId()).thenReturn(sessionId);
     when(session.isOpen()).thenReturn(true);

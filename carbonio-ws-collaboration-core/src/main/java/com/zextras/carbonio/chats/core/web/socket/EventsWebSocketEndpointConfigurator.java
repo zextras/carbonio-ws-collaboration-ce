@@ -5,6 +5,7 @@
 package com.zextras.carbonio.chats.core.web.socket;
 
 import com.vdurmont.semver4j.Semver;
+import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import jakarta.servlet.http.HttpSession;
 import jakarta.websocket.HandshakeResponse;
 import jakarta.websocket.server.HandshakeRequest;
@@ -17,6 +18,8 @@ import java.util.Map;
 import java.util.Optional;
 
 public class EventsWebSocketEndpointConfigurator extends ServerEndpointConfig.Configurator {
+
+  private static final int HANDSHAKE_SESSION_TTL_SECONDS = 60;
 
   private final EventsWebSocketManager eventsWebSocketManager;
 
@@ -42,15 +45,17 @@ public class EventsWebSocketEndpointConfigurator extends ServerEndpointConfig.Co
     if (requested == null || requested.isEmpty()) {
       return "";
     }
+    return selectSubprotocol(supported, requested).orElse("NO_MATCH");
+  }
 
-    // We need to be sure that the chosen semantic version is the newest of those supported
+  /** Returns the newest semantic version among the requested ones that is also supported. */
+  public static Optional<String> selectSubprotocol(List<String> supported, List<String> requested) {
     return requested.stream()
         .filter(supported::contains)
         .map(version -> new AbstractMap.SimpleEntry<>(version, parseSemanticVersion(version)))
         .filter(entry -> entry.getValue().isPresent())
         .max(Comparator.comparing(e -> e.getValue().get()))
-        .map(Map.Entry::getKey)
-        .orElse("NO_MATCH");
+        .map(Map.Entry::getKey);
   }
 
   private static Optional<Semver> parseSemanticVersion(String subprotocol) {
@@ -70,7 +75,11 @@ public class EventsWebSocketEndpointConfigurator extends ServerEndpointConfig.Co
   @Override
   public void modifyHandshake(
       ServerEndpointConfig config, HandshakeRequest request, HandshakeResponse response) {
-    HttpSession httpSession = (HttpSession) request.getHttpSession();
-    config.getUserProperties().put(HttpSession.class.getName(), httpSession);
+    if (request.getHttpSession() instanceof HttpSession httpSession) {
+      if (httpSession.getAttribute("userId") instanceof String userId) {
+        config.getUserProperties().put(EventWebSocketSessions.USER_ID_PROPERTY, userId);
+      }
+      httpSession.setMaxInactiveInterval(HANDSHAKE_SESSION_TTL_SECONDS);
+    }
   }
 }

@@ -8,14 +8,25 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
 import com.zextras.carbonio.chats.core.data.entity.SubscriptionId;
+import com.zextras.carbonio.chats.core.data.model.Membership;
 import com.zextras.carbonio.chats.core.repository.SubscriptionRepository;
 import io.ebean.Database;
 import io.ebean.annotation.Transactional;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
 @Singleton
 public class EbeanSubscriptionRepository implements SubscriptionRepository {
+
+  private static final String MEMBERSHIP_SQL =
+      """
+      SELECT s.owner, rus.cleared_at
+      FROM chats.subscription s
+      LEFT JOIN chats.room_user_settings rus ON rus.room_id = s.room_id AND rus.user_id = s.user_id
+      WHERE s.room_id = :roomId AND s.user_id = :userId
+      """;
 
   private final Database db;
 
@@ -29,14 +40,30 @@ public class EbeanSubscriptionRepository implements SubscriptionRepository {
   }
 
   @Override
+  public Optional<Membership> getMembership(String roomId, String userId) {
+    return db.sqlQuery(MEMBERSHIP_SQL)
+        .setParameter("roomId", roomId)
+        .setParameter("userId", userId)
+        .findOneOrEmpty()
+        .map(
+            row ->
+                new Membership(
+                    Boolean.TRUE.equals(row.getBoolean("owner")),
+                    Optional.ofNullable(row.getTimestamp("cleared_at"))
+                        .map(ts -> ts.toInstant().atOffset(ZoneOffset.UTC))
+                        .orElse(null)));
+  }
+
+  @Override
   public Subscription update(Subscription subscription) {
-    db.update(subscription);
+    TimedUpdate.update(db, subscription, TimedUpdate.UPDATED_AT_NOW);
     return subscription;
   }
 
   @Override
+  @Transactional
   public List<Subscription> updateAll(List<Subscription> subscriptions) {
-    db.updateAll(subscriptions);
+    subscriptions.forEach(this::update);
     return subscriptions;
   }
 
@@ -52,6 +79,28 @@ public class EbeanSubscriptionRepository implements SubscriptionRepository {
   @Override
   public void delete(String roomId, String userId) {
     db.delete(Subscription.class, new SubscriptionId(roomId, userId));
+  }
+
+  @Override
+  public List<String> getUserIdsByRoomId(String roomId) {
+    return db.sqlQuery("SELECT user_id FROM chats.subscription WHERE room_id = :roomId")
+        .setParameter("roomId", roomId)
+        .mapToScalar(String.class)
+        .findList();
+  }
+
+  @Override
+  public List<String> getUserIdsWhoCanAccess(String roomId, OffsetDateTime itemCreatedAt) {
+    return db.sqlQuery(
+            "SELECT s.user_id FROM chats.subscription s"
+                + " LEFT JOIN chats.room_user_settings rus"
+                + " ON rus.room_id = s.room_id AND rus.user_id = s.user_id"
+                + " WHERE s.room_id = :roomId"
+                + " AND (rus.cleared_at IS NULL OR rus.cleared_at < :itemCreatedAt)")
+        .setParameter("roomId", roomId)
+        .setParameter("itemCreatedAt", itemCreatedAt)
+        .mapToScalar(String.class)
+        .findList();
   }
 
   @Override

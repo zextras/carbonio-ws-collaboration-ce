@@ -4,16 +4,21 @@
 
 package com.zextras.carbonio.chats.core.service.impl;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -26,31 +31,33 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.zextras.carbonio.chats.api.RFC3339DateFormat;
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
+import com.zextras.carbonio.chats.core.config.JacksonConfig;
 import com.zextras.carbonio.chats.core.data.entity.FileMetadata;
 import com.zextras.carbonio.chats.core.data.entity.FileMetadataBuilder;
+import com.zextras.carbonio.chats.core.data.entity.Message;
 import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
 import com.zextras.carbonio.chats.core.data.model.AttachmentFilter;
+import com.zextras.carbonio.chats.core.data.model.AttachmentsPage;
+import com.zextras.carbonio.chats.core.data.model.BulkDeleteResult;
 import com.zextras.carbonio.chats.core.data.model.FileContentAndMetadata;
 import com.zextras.carbonio.chats.core.data.model.PaginationFilter;
 import com.zextras.carbonio.chats.core.data.type.FileMetadataType;
+import com.zextras.carbonio.chats.core.data.type.RoomType;
 import com.zextras.carbonio.chats.core.exception.BadRequestException;
 import com.zextras.carbonio.chats.core.exception.ForbiddenException;
 import com.zextras.carbonio.chats.core.exception.NotFoundException;
 import com.zextras.carbonio.chats.core.exception.StorageException;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcher;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.graphql.StanzaResponse;
+import com.zextras.carbonio.chats.core.infrastructure.event.mapper.TimelineItemMapper;
+import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageReceivedBroadcaster;
 import com.zextras.carbonio.chats.core.infrastructure.storage.StoragesService;
-import com.zextras.carbonio.chats.core.mapper.AttachmentMapper;
 import com.zextras.carbonio.chats.core.repository.FileMetadataRepository;
+import com.zextras.carbonio.chats.core.repository.MessageRepository;
+import com.zextras.carbonio.chats.core.repository.MessageWriteRepository;
 import com.zextras.carbonio.chats.core.service.AttachmentService;
-import com.zextras.carbonio.chats.core.service.RoomService;
+import com.zextras.carbonio.chats.core.service.RoomAccess;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
-import com.zextras.carbonio.chats.model.AttachmentDto;
-import com.zextras.carbonio.chats.model.AttachmentsPaginationDto;
-import com.zextras.carbonio.chats.model.BulkDeleteAttachmentsResponseDto;
-import com.zextras.carbonio.chats.model.IdDto;
-import com.zextras.carbonio.chats.model.RoomTypeDto;
+import com.zextras.carbonio.chats.model.TimelineMessageDto;
 import com.zextras.carbonio.preview.sdk.PreviewClient;
 import com.zextras.carbonio.preview.sdk.Query;
 import java.io.InputStream;
@@ -64,40 +71,51 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 @UnitTest
 public class AttachmentServiceImplTest {
 
+  private static final String MESSAGE_ID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  private static final String REPLY_ID = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+
   private final AttachmentService attachmentService;
   private final FileMetadataRepository fileMetadataRepository;
   private final StoragesService storagesService;
-  private final RoomService roomService;
-  private final MessageDispatcher messageDispatcher;
+  private final RoomAccess roomAccess;
+  private final MessageWriteRepository messageWriteRepository;
+  private final MessageRepository messageRepository;
+  private final MessageReceivedBroadcaster broadcaster;
   private final ObjectMapper objectMapper;
   private final PreviewClient previewClient;
 
-  public AttachmentServiceImplTest(AttachmentMapper attachmentMapper) {
+  public AttachmentServiceImplTest() {
     this.fileMetadataRepository = mock(FileMetadataRepository.class);
     this.storagesService = mock(StoragesService.class);
-    this.roomService = mock(RoomService.class);
-    this.messageDispatcher = mock(MessageDispatcher.class);
+    this.roomAccess = mock(RoomAccess.class);
+    this.messageWriteRepository = mock(MessageWriteRepository.class);
+    this.messageRepository = mock(MessageRepository.class);
+    this.broadcaster = mock(MessageReceivedBroadcaster.class);
+    this.previewClient = mock(PreviewClient.class);
     this.objectMapper =
         JsonMapper.builder()
             .addModule(new JavaTimeModule())
             .build()
             .setDateFormat(new RFC3339DateFormat());
-    this.previewClient = mock(PreviewClient.class);
     this.attachmentService =
         new AttachmentServiceImpl(
             this.fileMetadataRepository,
-            attachmentMapper,
             this.storagesService,
-            this.roomService,
-            this.messageDispatcher,
+            this.roomAccess,
+            this.messageWriteRepository,
+            this.messageRepository,
+            this.broadcaster,
+            new TimelineItemMapper(new JacksonConfig().get()),
             this.objectMapper,
-            this.previewClient);
+            this.previewClient,
+            new AttachmentAccessValidator(roomAccess));
   }
 
   private static UUID user1Id;
@@ -116,7 +134,7 @@ public class AttachmentServiceImplTest {
     room1 = Room.create();
     room1
         .id(roomId.toString())
-        .type(RoomTypeDto.GROUP)
+        .type(RoomType.GROUP)
         .name("room1")
         .description("Room one")
         .subscriptions(
@@ -127,7 +145,7 @@ public class AttachmentServiceImplTest {
     room2 = Room.create();
     room2
         .id(roomId.toString())
-        .type(RoomTypeDto.GROUP)
+        .type(RoomType.GROUP)
         .name("room2")
         .description("Room two")
         .subscriptions(
@@ -174,19 +192,49 @@ public class AttachmentServiceImplTest {
                       .createdAt(attachmentTimestamp.plusHours(1))
                       .updatedAt(attachmentTimestamp.plusHours(1))
                       .build()));
-      when(fileMetadataRepository.countByRoomIdAndType(
-              roomId.toString(), FileMetadataType.ATTACHMENT, null))
-          .thenReturn(2L);
-      AttachmentsPaginationDto attachmentsPagination =
+      AttachmentsPage attachmentsPagination =
           attachmentService.getAttachmentInfoByRoomId(roomId, 10, null, null, currentUser);
 
-      assertEquals(2, attachmentsPagination.getAttachments().size());
-      assertEquals(2L, attachmentsPagination.getTotal());
-      assertEquals(file1Id, attachmentsPagination.getAttachments().get(0).getId());
-      assertEquals(file2Id, attachmentsPagination.getAttachments().get(1).getId());
-      assertNull(attachmentsPagination.getCursor());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoMoreInteractions(roomService);
+      assertEquals(2, attachmentsPagination.attachments().size());
+      assertEquals(file1Id.toString(), attachmentsPagination.attachments().get(0).getId());
+      assertEquals(file2Id.toString(), attachmentsPagination.attachments().get(1).getId());
+      assertNull(attachmentsPagination.cursor());
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
+      verifyNoMoreInteractions(roomAccess);
+    }
+
+    @Test
+    @DisplayName("Returns the total count of matching attachments")
+    void getAttachmentInfoByRoomId_returnsTotalCount() {
+      UUID file1Id = UUID.randomUUID();
+      UserPrincipal currentUser = UserPrincipal.create(user1Id);
+      OffsetDateTime attachmentTimestamp = OffsetDateTime.now();
+      when(fileMetadataRepository.getByRoomIdAndType(
+              roomId.toString(), FileMetadataType.ATTACHMENT, 11, null, null))
+          .thenReturn(
+              List.of(
+                  FileMetadataBuilder.create()
+                      .id(file1Id.toString())
+                      .name("image1.jpg")
+                      .originalSize(0L)
+                      .mimeType("image/jpg")
+                      .type(FileMetadataType.ATTACHMENT)
+                      .userId(user1Id.toString())
+                      .roomId(roomId.toString())
+                      .createdAt(attachmentTimestamp)
+                      .updatedAt(attachmentTimestamp)
+                      .build()));
+      when(fileMetadataRepository.countByRoomIdAndType(
+              roomId.toString(), FileMetadataType.ATTACHMENT, null))
+          .thenReturn(42L);
+
+      AttachmentsPage attachmentsPagination =
+          attachmentService.getAttachmentInfoByRoomId(roomId, 10, null, null, currentUser);
+
+      assertEquals(42L, attachmentsPagination.total());
+      assertEquals(1, attachmentsPagination.attachments().size());
+      verify(fileMetadataRepository, times(1))
+          .countByRoomIdAndType(roomId.toString(), FileMetadataType.ATTACHMENT, null);
     }
 
     @Test
@@ -234,17 +282,13 @@ public class AttachmentServiceImplTest {
                       .createdAt(attachmentTimestamp)
                       .updatedAt(attachmentTimestamp)
                       .build()));
-      when(fileMetadataRepository.countByRoomIdAndType(
-              roomId.toString(), FileMetadataType.ATTACHMENT, null))
-          .thenReturn(3L);
-      AttachmentsPaginationDto attachmentsPagination =
+      AttachmentsPage attachmentsPagination =
           attachmentService.getAttachmentInfoByRoomId(roomId, 2, null, null, currentUser);
 
-      assertEquals(2, attachmentsPagination.getAttachments().size());
-      assertEquals(3L, attachmentsPagination.getTotal());
-      assertEquals(file1Id, attachmentsPagination.getAttachments().get(0).getId());
-      assertEquals(file2Id, attachmentsPagination.getAttachments().get(1).getId());
-      assertNotNull(attachmentsPagination.getCursor());
+      assertEquals(2, attachmentsPagination.attachments().size());
+      assertEquals(file1Id.toString(), attachmentsPagination.attachments().get(0).getId());
+      assertEquals(file2Id.toString(), attachmentsPagination.attachments().get(1).getId());
+      assertNotNull(attachmentsPagination.cursor());
       String expectedCursor =
           Base64.getEncoder()
               .encodeToString(
@@ -255,9 +299,9 @@ public class AttachmentServiceImplTest {
                           null,
                           "created_at",
                           "desc")));
-      assertEquals(expectedCursor, attachmentsPagination.getCursor());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoMoreInteractions(roomService);
+      assertEquals(expectedCursor, attachmentsPagination.cursor());
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
+      verifyNoMoreInteractions(roomAccess);
     }
 
     @Test
@@ -290,19 +334,15 @@ public class AttachmentServiceImplTest {
                       .createdAt(attachmentTimestamp)
                       .updatedAt(attachmentTimestamp)
                       .build()));
-      when(fileMetadataRepository.countByRoomIdAndType(
-              roomId.toString(), FileMetadataType.ATTACHMENT, null))
-          .thenReturn(2L);
 
-      AttachmentsPaginationDto attachmentsPagination =
+      AttachmentsPage attachmentsPagination =
           attachmentService.getAttachmentInfoByRoomId(roomId, 2, filter, null, currentUser);
 
-      assertEquals(1, attachmentsPagination.getAttachments().size());
-      assertEquals(2L, attachmentsPagination.getTotal());
-      assertEquals(file2Id, attachmentsPagination.getAttachments().get(0).getId());
-      assertNull(attachmentsPagination.getCursor());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoMoreInteractions(roomService);
+      assertEquals(1, attachmentsPagination.attachments().size());
+      assertEquals(file2Id.toString(), attachmentsPagination.attachments().get(0).getId());
+      assertNull(attachmentsPagination.cursor());
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
+      verifyNoMoreInteractions(roomAccess);
     }
 
     @Test
@@ -311,11 +351,12 @@ public class AttachmentServiceImplTest {
             + " 'forbidden' exception")
     void getAttachmentInfoByRoomId_testAuthenticatedUserIsNotARoomMember() {
       UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false))
-          .thenThrow(
+      doThrow(
               new ForbiddenException(
                   String.format(
-                      "User '%s' is not a member of room '%s'", currentUser.getId(), roomId)));
+                      "User '%s' is not a member of room '%s'", currentUser.getId(), roomId)))
+          .when(roomAccess)
+          .requireMember(roomId, currentUser);
 
       assertThrows(
           ForbiddenException.class,
@@ -323,11 +364,31 @@ public class AttachmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("Applies no visibility floor to the attachment filter")
+    void getAttachmentInfoByRoomId_appliesNoVisibilityFloor() {
+      UserPrincipal currentUser = UserPrincipal.create(user1Id);
+      ArgumentCaptor<AttachmentFilter> captor = ArgumentCaptor.forClass(AttachmentFilter.class);
+      when(fileMetadataRepository.getByRoomIdAndType(
+              eq(roomId.toString()),
+              eq(FileMetadataType.ATTACHMENT),
+              eq(11),
+              isNull(),
+              captor.capture()))
+          .thenReturn(List.of());
+      AttachmentFilter filter = AttachmentFilter.create().minSize(1L);
+
+      attachmentService.getAttachmentInfoByRoomId(roomId, 10, null, filter, currentUser);
+
+      assertSame(filter, captor.getValue());
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
+      verifyNoMoreInteractions(roomAccess);
+    }
+
+    @Test
     @DisplayName("Re throws the exception if the room was not found")
     void getAttachmentInfoByRoomId_testRoomNotFound() {
       UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false))
-          .thenThrow(new NotFoundException());
+      doThrow(new NotFoundException()).when(roomAccess).requireMember(roomId, currentUser);
 
       NotFoundException notFoundException =
           assertThrows(
@@ -346,19 +407,15 @@ public class AttachmentServiceImplTest {
       when(fileMetadataRepository.getByRoomIdAndType(
               roomId.toString(), FileMetadataType.ATTACHMENT, 11, null, null))
           .thenReturn(List.of());
-      when(fileMetadataRepository.countByRoomIdAndType(
-              roomId.toString(), FileMetadataType.ATTACHMENT, null))
-          .thenReturn(0L);
 
-      AttachmentsPaginationDto attachmentsPagination =
+      AttachmentsPage attachmentsPagination =
           attachmentService.getAttachmentInfoByRoomId(roomId, 10, null, null, currentUser);
 
       assertNotNull(attachmentsPagination);
-      assertEquals(0, attachmentsPagination.getAttachments().size());
-      assertEquals(0L, attachmentsPagination.getTotal());
-      assertNull(attachmentsPagination.getCursor());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoMoreInteractions(roomService);
+      assertEquals(0, attachmentsPagination.attachments().size());
+      assertNull(attachmentsPagination.cursor());
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
+      verifyNoMoreInteractions(roomAccess);
     }
   }
 
@@ -397,10 +454,10 @@ public class AttachmentServiceImplTest {
       assertNotNull(attachmentById.getMetadata());
       assertEquals(attachmentUuid.toString(), attachmentById.getMetadata().getId());
       verify(fileMetadataRepository, times(1)).getById(attachmentUuid.toString());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
       verify(storagesService, times(1))
           .getFileStreamById(attachmentUuid.toString(), user1Id.toString());
-      verifyNoMoreInteractions(fileMetadataRepository, roomService, storagesService);
+      verifyNoMoreInteractions(fileMetadataRepository, roomAccess, storagesService);
     }
 
     @Test
@@ -420,7 +477,7 @@ public class AttachmentServiceImplTest {
 
       verify(fileMetadataRepository, times(1)).getById(attachmentUuid.toString());
       verifyNoMoreInteractions(fileMetadataRepository);
-      verifyNoInteractions(roomService, storagesService);
+      verifyNoInteractions(roomAccess, storagesService);
     }
 
     @Test
@@ -442,16 +499,15 @@ public class AttachmentServiceImplTest {
                       .createdAt(OffsetDateTime.now())
                       .updatedAt(OffsetDateTime.now())
                       .build()));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false))
-          .thenThrow(new ForbiddenException());
+      doThrow(new ForbiddenException()).when(roomAccess).requireMember(roomId, currentUser);
 
       assertThrows(
           ForbiddenException.class,
           () -> attachmentService.getAttachmentById(attachmentUuid, currentUser));
 
       verify(fileMetadataRepository, times(1)).getById(attachmentUuid.toString());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoMoreInteractions(fileMetadataRepository, roomService);
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
+      verifyNoMoreInteractions(fileMetadataRepository, roomAccess);
       verifyNoInteractions(storagesService);
     }
 
@@ -474,8 +530,7 @@ public class AttachmentServiceImplTest {
                       .createdAt(OffsetDateTime.now())
                       .updatedAt(OffsetDateTime.now())
                       .build()));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false))
-          .thenThrow(new NotFoundException());
+      doThrow(new NotFoundException()).when(roomAccess).requireMember(roomId, currentUser);
 
       NotFoundException notFoundException =
           assertThrows(
@@ -484,8 +539,8 @@ public class AttachmentServiceImplTest {
       assertEquals("Not Found - Not Found", notFoundException.getMessage());
 
       verify(fileMetadataRepository, times(1)).getById(attachmentUuid.toString());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoMoreInteractions(fileMetadataRepository, roomService);
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
+      verifyNoMoreInteractions(fileMetadataRepository, roomAccess);
       verifyNoInteractions(storagesService);
     }
 
@@ -508,6 +563,7 @@ public class AttachmentServiceImplTest {
                       .createdAt(OffsetDateTime.now())
                       .updatedAt(OffsetDateTime.now())
                       .build()));
+
       when(storagesService.getFileStreamById(attachmentUuid.toString(), user1Id.toString()))
           .thenThrow(new StorageException());
       assertThrows(
@@ -515,10 +571,10 @@ public class AttachmentServiceImplTest {
           () -> attachmentService.getAttachmentById(attachmentUuid, currentUser));
 
       verify(fileMetadataRepository, times(1)).getById(attachmentUuid.toString());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
       verify(storagesService, times(1))
           .getFileStreamById(attachmentUuid.toString(), user1Id.toString());
-      verifyNoMoreInteractions(fileMetadataRepository, roomService, storagesService);
+      verifyNoMoreInteractions(fileMetadataRepository, roomAccess, storagesService);
     }
   }
 
@@ -540,21 +596,19 @@ public class AttachmentServiceImplTest {
               .type(FileMetadataType.ATTACHMENT)
               .userId(user1Id.toString())
               .roomId(roomId.toString())
-              .messageId("xmpp-msg-id-123")
               .createdAt(OffsetDateTime.now())
               .updatedAt(OffsetDateTime.now())
               .build();
       when(fileMetadataRepository.getById(attachmentUuid.toString()))
           .thenReturn(Optional.of(metadata));
 
-      AttachmentDto attachmentInfo =
+      FileMetadata attachmentInfo =
           attachmentService.getAttachmentInfoById(attachmentUuid, currentUser);
 
       assertNotNull(attachmentInfo);
-      assertEquals(attachmentUuid, attachmentInfo.getId());
-      assertEquals("xmpp-msg-id-123", attachmentInfo.getMessageId());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoMoreInteractions(roomService);
+      assertEquals(attachmentUuid.toString(), attachmentInfo.getId());
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
+      verifyNoMoreInteractions(roomAccess);
     }
 
     @Test
@@ -592,8 +646,7 @@ public class AttachmentServiceImplTest {
               .build();
       when(fileMetadataRepository.getById(attachmentUuid.toString()))
           .thenReturn(Optional.of(metadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false))
-          .thenThrow(new ForbiddenException());
+      doThrow(new ForbiddenException()).when(roomAccess).requireMember(roomId, currentUser);
 
       assertThrows(
           ForbiddenException.class,
@@ -619,8 +672,7 @@ public class AttachmentServiceImplTest {
               .build();
       when(fileMetadataRepository.getById(attachmentUuid.toString()))
           .thenReturn(Optional.of(metadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false))
-          .thenThrow(new NotFoundException());
+      doThrow(new NotFoundException()).when(roomAccess).requireMember(roomId, currentUser);
 
       NotFoundException notFoundException =
           assertThrows(
@@ -640,198 +692,43 @@ public class AttachmentServiceImplTest {
       UUID attachmentUuid = UUID.randomUUID();
       OffsetDateTime attachmentDate = OffsetDateTime.parse("2022-01-01T00:00:00Z");
       UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
-      when(messageDispatcher.sendAttachment(
-              eq(roomId.toString()),
-              eq(user1Id.toString()),
-              eq(attachmentUuid.toString()),
-              eq("temp.pdf"),
-              eq("application/pdf"),
-              eq(1024L),
-              eq("description"),
-              eq("xmpp-msg-abc"),
-              isNull(),
-              isNull()))
-          .thenReturn(new StanzaResponse("xmpp-msg-abc", "stanza-id-xyz"));
       InputStream fileStream = mock(InputStream.class);
-      FileMetadata savedMetadata =
-          FileMetadataBuilder.create()
-              .id(attachmentUuid.toString())
-              .name("temp.pdf")
-              .originalSize(1024L)
-              .mimeType("application/pdf")
-              .type(FileMetadataType.ATTACHMENT)
-              .userId(user1Id.toString())
-              .roomId(roomId.toString())
-              .messageId("xmpp-msg-abc")
-              .stanzaId("stanza-id-xyz")
-              .createdAt(attachmentDate)
-              .build();
-      when(fileMetadataRepository.save(any())).thenReturn(savedMetadata);
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
+      when(messageWriteRepository.sendMessage(
+              anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+          .thenReturn(
+              new MessageWriteRepository.SendResult(
+                  MessageWriteRepository.SendStatus.SENT,
+                  MESSAGE_ID,
+                  OffsetDateTime.parse("2022-01-01T00:00:00Z")));
+      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class, Mockito.CALLS_REAL_METHODS)) {
         uuid.when(UUID::randomUUID).thenReturn(attachmentUuid);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-        uuid.when(() -> UUID.fromString(attachmentUuid.toString())).thenReturn(attachmentUuid);
-        attachmentService.addAttachment(
-            roomId,
-            fileStream,
-            "application/pdf",
-            1024L,
-            "temp.pdf",
-            "description",
-            "xmpp-msg-abc",
-            null,
-            null,
-            currentUser);
-      }
 
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verify(storagesService, times(1))
-          .saveFile(fileStream, attachmentUuid.toString(), currentUser.toString(), 1024L);
-      verify(messageDispatcher, times(1))
-          .sendAttachment(
-              roomId.toString(),
-              user1Id.toString(),
-              attachmentUuid.toString(),
-              "temp.pdf",
-              "application/pdf",
-              1024L,
-              "description",
-              "xmpp-msg-abc",
-              null,
-              null);
-      ArgumentCaptor<FileMetadata> captor = ArgumentCaptor.forClass(FileMetadata.class);
-      verify(fileMetadataRepository, times(1)).save(captor.capture());
-      assertEquals("xmpp-msg-abc", captor.getValue().getMessageId());
-      assertEquals("stanza-id-xyz", captor.getValue().getStanzaId());
-      verifyNoMoreInteractions(
-          roomService, storagesService, fileMetadataRepository, messageDispatcher);
-    }
-
-    @Test
-    @DisplayName(
-        "Creating a video attachment does NOT call preview (lazy generation on first view)")
-    void addAttachment_videoDoesNotTriggerGeneration() {
-      UUID attachmentUuid = UUID.randomUUID();
-      UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
-      when(messageDispatcher.sendAttachment(
-              any(), any(), any(), any(), any(), anyLong(), any(), any(), any(), any()))
-          .thenReturn(new StanzaResponse("xmpp-msg-abc", "stanza-id-xyz"));
-      when(fileMetadataRepository.save(any())).thenReturn(FileMetadata.create());
-      InputStream fileStream = mock(InputStream.class);
-
-      IdDto result;
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(attachmentUuid);
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-        result =
+        Message created =
             attachmentService.addAttachment(
                 roomId,
                 fileStream,
-                "video/mp4",
-                2048L,
-                "clip.mp4",
+                "application/pdf",
+                1024L,
+                "temp.pdf",
                 "description",
-                "xmpp-msg-abc",
                 null,
                 null,
+                null,
+                MESSAGE_ID,
                 currentUser);
+
+        assertEquals(MESSAGE_ID, created.getId());
+        assertEquals(roomId.toString(), created.getRoomId());
+        assertEquals(user1Id.toString(), created.getSenderId());
+        assertEquals("description", created.getText());
+        assertEquals(attachmentUuid.toString(), created.getAttachmentId());
+        assertEquals(attachmentDate, created.getCreatedAt());
       }
 
-      // Upload succeeds end-to-end; preview is NOT called on upload (lazy generation).
-      assertEquals(attachmentUuid, result.getId());
-    }
-
-    @Test
-    @DisplayName("Creating an image attachment does NOT call preview")
-    void addAttachment_imageDoesNotCallPreview() {
-      UUID attachmentUuid = UUID.randomUUID();
-      UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
-      when(messageDispatcher.sendAttachment(
-              any(), any(), any(), any(), any(), anyLong(), any(), any(), any(), any()))
-          .thenReturn(new StanzaResponse("xmpp-msg-abc", "stanza-id-xyz"));
-      when(fileMetadataRepository.save(any())).thenReturn(FileMetadata.create());
-      InputStream fileStream = mock(InputStream.class);
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(attachmentUuid);
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-        attachmentService.addAttachment(
-            roomId,
-            fileStream,
-            "image/png",
-            2048L,
-            "pic.png",
-            "description",
-            "xmpp-msg-abc",
-            null,
-            null,
-            currentUser);
-      }
-    }
-
-    @Test
-    @DisplayName("Re throws an exception if the room is not found")
-    void addAttachment_testErrorRoomNotFound() {
-      UUID attachmentUuid = UUID.randomUUID();
-      UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      InputStream fileStream = mock(InputStream.class);
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false))
-          .thenThrow(new NotFoundException());
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(attachmentUuid);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        assertThrows(
-            NotFoundException.class,
-            () ->
-                attachmentService.addAttachment(
-                    roomId,
-                    fileStream,
-                    "application/pdf",
-                    1024L,
-                    "temp.pdf",
-                    "description",
-                    null,
-                    null,
-                    null,
-                    currentUser));
-      }
-
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoMoreInteractions(roomService, storagesService, fileMetadataRepository);
-    }
-
-    @Test
-    @DisplayName("Re throws an exception if the user is not a member of the room")
-    void addAttachment_testErrorForbiddenException() {
-      UUID attachmentUuid = UUID.randomUUID();
-      UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      InputStream fileStream = mock(InputStream.class);
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false))
-          .thenThrow(new ForbiddenException());
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(attachmentUuid);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        assertThrows(
-            ForbiddenException.class,
-            () ->
-                attachmentService.addAttachment(
-                    roomId,
-                    fileStream,
-                    "application/pdf",
-                    1024L,
-                    "temp.pdf",
-                    "description",
-                    null,
-                    null,
-                    null,
-                    currentUser));
-      }
-
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoMoreInteractions(roomService, storagesService, fileMetadataRepository);
+      verify(storagesService, times(1))
+          .saveFile(fileStream, attachmentUuid.toString(), currentUser.getId(), 1024L);
+      verifyNoInteractions(roomAccess);
+      verifyNoMoreInteractions(storagesService);
     }
 
     @Test
@@ -840,7 +737,6 @@ public class AttachmentServiceImplTest {
       UUID attachmentUuid = UUID.randomUUID();
       UserPrincipal currentUser = UserPrincipal.create(user1Id);
       InputStream fileStream = mock(InputStream.class);
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
       doThrow(new StorageException())
           .when(storagesService)
           .saveFile(fileStream, attachmentUuid.toString(), user1Id.toString(), 1024L);
@@ -857,253 +753,317 @@ public class AttachmentServiceImplTest {
                     1024L,
                     "temp.pdf",
                     "description",
-                    "",
                     null,
                     null,
+                    null,
+                    MESSAGE_ID,
                     currentUser));
       }
 
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
       verify(storagesService, times(1))
           .saveFile(fileStream, attachmentUuid.toString(), currentUser.getId(), 1024L);
-      verifyNoMoreInteractions(roomService, storagesService, fileMetadataRepository);
+      verifyNoInteractions(roomAccess);
+      verifyNoMoreInteractions(storagesService, fileMetadataRepository);
+    }
+
+    @Test
+    @DisplayName("Creates the message with the id given by the caller")
+    void addAttachment_usesTheGivenMessageId() throws Exception {
+      UserPrincipal currentUser = UserPrincipal.create(user1Id);
+      when(messageWriteRepository.sendMessage(
+              anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+          .thenReturn(
+              new MessageWriteRepository.SendResult(
+                  MessageWriteRepository.SendStatus.SENT,
+                  MESSAGE_ID,
+                  OffsetDateTime.parse("2022-01-01T00:00:00Z")));
+
+      Message created =
+          attachmentService.addAttachment(
+              roomId,
+              mock(InputStream.class),
+              "application/pdf",
+              1024L,
+              "temp.pdf",
+              null,
+              null,
+              null,
+              "t-1",
+              MESSAGE_ID,
+              currentUser);
+
+      verify(messageWriteRepository)
+          .sendMessage(
+              eq(roomId.toString()),
+              eq(user1Id.toString()),
+              eq(""),
+              eq(MESSAGE_ID),
+              isNull(),
+              anyString());
+      verify(broadcaster).broadcast(eq(roomId.toString()), any(), eq("t-1"));
+      assertEquals(MESSAGE_ID, created.getId());
     }
   }
 
   @Nested
-  @DisplayName("Copy attachment tests")
-  class CopyAttachmentTests {
+  @DisplayName("Add attachment failure tests")
+  class AddAttachmentFailureTests {
 
     @Test
-    @DisplayName("Copies the attachment and returns it")
-    void copyAttachment_testOk() {
+    @DisplayName(
+        "When the message cannot be sent the stored blob is deleted and the error rethrown")
+    void addAttachment_sendFailureDeletesTheBlob() throws Exception {
       UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      UUID originalAttachmentId = UUID.randomUUID();
-      FileMetadataBuilder metadataBuilder =
-          FileMetadataBuilder.create()
-              .id(originalAttachmentId.toString())
-              .name("temp.pdf")
-              .originalSize(1024L)
-              .mimeType("application/pdf")
-              .type(FileMetadataType.ATTACHMENT)
-              .userId(user1Id.toString())
-              .roomId(roomId.toString());
-      FileMetadata fileMetadata = metadataBuilder.build();
-      when(fileMetadataRepository.getById(originalAttachmentId.toString()))
-          .thenReturn(Optional.of(fileMetadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
       UUID attachmentUuid = UUID.randomUUID();
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
+      when(messageWriteRepository.sendMessage(
+              anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+          .thenReturn(
+              MessageWriteRepository.SendResult.rejected(
+                  MessageWriteRepository.SendStatus.REPLY_NOT_FOUND));
+
+      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class, Mockito.CALLS_REAL_METHODS)) {
         uuid.when(UUID::randomUUID).thenReturn(attachmentUuid);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-        attachmentService.copyAttachment(room2, originalAttachmentId, currentUser);
-      }
-
-      verify(fileMetadataRepository, times(1)).getById(originalAttachmentId.toString());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verify(storagesService, times(1))
-          .copyFile(
-              originalAttachmentId.toString(),
-              user1Id.toString(),
-              attachmentUuid.toString(),
-              user1Id.toString());
-      ArgumentCaptor<FileMetadata> fileMetadataArgumentCaptor =
-          ArgumentCaptor.forClass(FileMetadata.class);
-      verify(fileMetadataRepository, times(1)).save(fileMetadataArgumentCaptor.capture());
-      FileMetadata copiedFileMetadata = fileMetadataArgumentCaptor.getValue();
-      assertEquals(attachmentUuid.toString(), copiedFileMetadata.getId());
-      assertEquals("temp.pdf", copiedFileMetadata.getName());
-      assertEquals(1024L, copiedFileMetadata.getOriginalSize());
-      assertEquals("application/pdf", copiedFileMetadata.getMimeType());
-      assertEquals(FileMetadataType.ATTACHMENT, copiedFileMetadata.getType());
-      assertEquals(user1Id.toString(), copiedFileMetadata.getUserId());
-      assertEquals(roomId.toString(), copiedFileMetadata.getRoomId());
-      verifyNoMoreInteractions(roomService, storagesService, fileMetadataRepository);
-      verifyNoInteractions(previewClient);
-    }
-
-    @Test
-    @DisplayName("Copies a video attachment and asynchronously copies its preview frame")
-    void copyAttachment_videoTriggersAsyncPreviewCopy() {
-      UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      UUID originalAttachmentId = UUID.randomUUID();
-      FileMetadata fileMetadata =
-          FileMetadataBuilder.create()
-              .id(originalAttachmentId.toString())
-              .name("clip.mp4")
-              .originalSize(1024L)
-              .mimeType("video/mp4")
-              .type(FileMetadataType.ATTACHMENT)
-              .userId(user1Id.toString())
-              .roomId(roomId.toString())
-              .build();
-      when(fileMetadataRepository.getById(originalAttachmentId.toString()))
-          .thenReturn(Optional.of(fileMetadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
-      UUID attachmentUuid = UUID.randomUUID();
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(attachmentUuid);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-        attachmentService.copyAttachment(room2, originalAttachmentId, currentUser);
-      }
-
-      ArgumentCaptor<Query> parametersCapture = ArgumentCaptor.forClass(Query.class);
-      verify(previewClient, timeout(1000))
-          .copyVideoPreview(
-              parametersCapture.capture(), eq(attachmentUuid.toString()), eq(user1Id.toString()));
-      Query captured = parametersCapture.getValue();
-      assertEquals(originalAttachmentId.toString(), captured.getFileId());
-      assertEquals(user1Id.toString(), captured.getOwnerId());
-    }
-
-    @Test
-    @DisplayName("Copy still succeeds even if the async preview copy call fails")
-    void copyAttachment_previewCopyFailureDoesNotFailCopy() {
-      UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      UUID originalAttachmentId = UUID.randomUUID();
-      FileMetadata fileMetadata =
-          FileMetadataBuilder.create()
-              .id(originalAttachmentId.toString())
-              .name("clip.mp4")
-              .originalSize(1024L)
-              .mimeType("video/mp4")
-              .type(FileMetadataType.ATTACHMENT)
-              .userId(user1Id.toString())
-              .roomId(roomId.toString())
-              .build();
-      when(fileMetadataRepository.getById(originalAttachmentId.toString()))
-          .thenReturn(Optional.of(fileMetadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
-      doThrow(new RuntimeException("previewer unreachable"))
-          .when(previewClient)
-          .copyVideoPreview(any(), any(), any());
-      UUID attachmentUuid = UUID.randomUUID();
-
-      FileMetadata result;
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(attachmentUuid);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-        result = attachmentService.copyAttachment(room2, originalAttachmentId, currentUser);
-      }
-
-      assertEquals(attachmentUuid.toString(), result.getId());
-      verify(previewClient, timeout(1000)).copyVideoPreview(any(), any(), any());
-    }
-
-    @Test
-    @DisplayName("Re throws an exception if the room is not found")
-    void copyAttachment_testErrorRoomNotFound() {
-      UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      UUID originalAttachmentId = UUID.randomUUID();
-      FileMetadataBuilder metadataBuilder =
-          FileMetadataBuilder.create()
-              .id(originalAttachmentId.toString())
-              .name("temp.pdf")
-              .originalSize(1024L)
-              .mimeType("application/pdf")
-              .type(FileMetadataType.ATTACHMENT)
-              .userId(user1Id.toString())
-              .roomId(roomId.toString());
-      FileMetadata fileMetadata = metadataBuilder.build();
-      when(fileMetadataRepository.getById(originalAttachmentId.toString()))
-          .thenReturn(Optional.of(fileMetadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false))
-          .thenThrow(NotFoundException.class);
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-
         assertThrows(
             NotFoundException.class,
-            () -> attachmentService.copyAttachment(room2, originalAttachmentId, currentUser));
+            () ->
+                attachmentService.addAttachment(
+                    roomId,
+                    mock(InputStream.class),
+                    "application/pdf",
+                    1024L,
+                    "temp.pdf",
+                    "",
+                    REPLY_ID,
+                    null,
+                    null,
+                    MESSAGE_ID,
+                    currentUser));
       }
 
-      verify(fileMetadataRepository, times(1)).getById(originalAttachmentId.toString());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoMoreInteractions(roomService, storagesService, fileMetadataRepository);
-    }
-
-    @Test
-    @DisplayName("Re throws an exception if the member is not part of the room")
-    void copyAttachment_testErrorForbiddenException() {
-      UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      UUID originalAttachmentId = UUID.randomUUID();
-      FileMetadataBuilder metadataBuilder =
-          FileMetadataBuilder.create()
-              .id(originalAttachmentId.toString())
-              .name("temp.pdf")
-              .originalSize(1024L)
-              .mimeType("application/pdf")
-              .type(FileMetadataType.ATTACHMENT)
-              .userId(user1Id.toString())
-              .roomId(roomId.toString());
-      FileMetadata fileMetadata = metadataBuilder.build();
-      when(fileMetadataRepository.getById(originalAttachmentId.toString()))
-          .thenReturn(Optional.of(fileMetadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false))
-          .thenThrow(ForbiddenException.class);
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-
-        assertThrows(
-            ForbiddenException.class,
-            () -> attachmentService.copyAttachment(room2, originalAttachmentId, currentUser));
-      }
-
-      verify(fileMetadataRepository, times(1)).getById(originalAttachmentId.toString());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoMoreInteractions(roomService, storagesService, fileMetadataRepository);
-    }
-
-    @Test
-    @DisplayName("Re throws an exception if storage service fails")
-    void copyAttachment_testErrorStorageException() {
-      UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      UUID originalAttachmentId = UUID.randomUUID();
-      FileMetadataBuilder metadataBuilder =
-          FileMetadataBuilder.create()
-              .id(originalAttachmentId.toString())
-              .name("temp.pdf")
-              .originalSize(1024L)
-              .mimeType("application/pdf")
-              .type(FileMetadataType.ATTACHMENT)
-              .userId(user1Id.toString())
-              .roomId(roomId.toString());
-      FileMetadata fileMetadata = metadataBuilder.build();
-      when(fileMetadataRepository.getById(originalAttachmentId.toString()))
-          .thenReturn(Optional.of(fileMetadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
-      UUID attachmentUuid = UUID.randomUUID();
-      doThrow(StorageException.class)
-          .when(storagesService)
-          .copyFile(
-              originalAttachmentId.toString(),
-              user1Id.toString(),
-              attachmentUuid.toString(),
-              user1Id.toString());
-      try (MockedStatic<UUID> uuid = Mockito.mockStatic(UUID.class)) {
-        uuid.when(UUID::randomUUID).thenReturn(attachmentUuid);
-        uuid.when(() -> UUID.fromString(user1Id.toString())).thenReturn(user1Id);
-        uuid.when(() -> UUID.fromString(roomId.toString())).thenReturn(roomId);
-
-        assertThrows(
-            StorageException.class,
-            () -> attachmentService.copyAttachment(room2, originalAttachmentId, currentUser));
-      }
-
-      verify(fileMetadataRepository, times(1)).getById(originalAttachmentId.toString());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
       verify(storagesService, times(1))
-          .copyFile(
-              originalAttachmentId.toString(),
-              user1Id.toString(),
-              attachmentUuid.toString(),
-              user1Id.toString());
-      verifyNoMoreInteractions(roomService, storagesService, fileMetadataRepository);
+          .saveFile(
+              any(InputStream.class),
+              eq(attachmentUuid.toString()),
+              eq(user1Id.toString()),
+              eq(1024L));
+      verify(storagesService, times(1)).deleteFile(attachmentUuid.toString(), user1Id.toString());
+      verify(fileMetadataRepository).save(any(FileMetadata.class));
+      verify(fileMetadataRepository).delete(any(FileMetadata.class));
+      verify(broadcaster, never()).broadcast(anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("A broadcast failure after the insert keeps the blob and the message")
+    void addAttachment_broadcastFailureKeepsTheUpload() throws Exception {
+      UserPrincipal currentUser = UserPrincipal.create(user1Id);
+      when(messageWriteRepository.sendMessage(
+              anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+          .thenReturn(
+              new MessageWriteRepository.SendResult(
+                  MessageWriteRepository.SendStatus.SENT,
+                  MESSAGE_ID,
+                  OffsetDateTime.parse("2022-01-01T00:00:00Z")));
+      doThrow(new IllegalStateException("broker down"))
+          .when(broadcaster)
+          .broadcast(anyString(), any(), any());
+
+      Message created =
+          assertDoesNotThrow(
+              () ->
+                  attachmentService.addAttachment(
+                      roomId,
+                      mock(InputStream.class),
+                      "application/pdf",
+                      1024L,
+                      "temp.pdf",
+                      "",
+                      null,
+                      null,
+                      null,
+                      MESSAGE_ID,
+                      currentUser));
+
+      assertEquals(MESSAGE_ID, created.getId());
+      verify(storagesService, never()).deleteFile(anyString(), anyString());
+      verify(fileMetadataRepository, never()).delete(any(FileMetadata.class));
+    }
+
+    @Test
+    @DisplayName("A failure while building the broadcast payload keeps the blob and the message")
+    void addAttachment_payloadFailureKeepsTheUpload() {
+      UserPrincipal currentUser = UserPrincipal.create(user1Id);
+      when(messageWriteRepository.sendMessage(
+              anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+          .thenReturn(
+              new MessageWriteRepository.SendResult(
+                  MessageWriteRepository.SendStatus.SENT,
+                  MESSAGE_ID,
+                  OffsetDateTime.parse("2022-01-01T00:00:00Z")));
+      when(messageRepository.getById(REPLY_ID)).thenThrow(new IllegalStateException("db down"));
+
+      assertDoesNotThrow(
+          () ->
+              attachmentService.addAttachment(
+                  roomId,
+                  mock(InputStream.class),
+                  "application/pdf",
+                  1024L,
+                  "temp.pdf",
+                  "",
+                  REPLY_ID,
+                  null,
+                  null,
+                  MESSAGE_ID,
+                  currentUser));
+
+      verify(storagesService, never()).deleteFile(anyString(), anyString());
+      verify(fileMetadataRepository, never()).delete(any(FileMetadata.class));
+    }
+  }
+
+  @Nested
+  @DisplayName("Attachment message tests")
+  class AttachmentMessageTests {
+
+    private Message send(String replyId) {
+      UserPrincipal sender = UserPrincipal.create(user1Id);
+      return attachmentService.addAttachment(
+          roomId,
+          mock(InputStream.class),
+          "image/png",
+          10L,
+          "f.png",
+          "",
+          replyId,
+          null,
+          null,
+          MESSAGE_ID,
+          sender);
+    }
+
+    private void stubInsertOk() {
+      when(messageWriteRepository.sendMessage(
+              anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+          .thenReturn(
+              new MessageWriteRepository.SendResult(
+                  MessageWriteRepository.SendStatus.SENT,
+                  MESSAGE_ID,
+                  OffsetDateTime.parse("2026-01-01T10:00:00Z")));
+    }
+
+    @Test
+    void savesTheMetadataBeforeTheMessageIsInsertedAndBroadcast() throws Exception {
+      stubInsertOk();
+
+      Message sent = send(null);
+
+      InOrder order = inOrder(fileMetadataRepository, messageWriteRepository, broadcaster);
+      ArgumentCaptor<FileMetadata> metadata = ArgumentCaptor.forClass(FileMetadata.class);
+      order.verify(fileMetadataRepository).save(metadata.capture());
+      order
+          .verify(messageWriteRepository)
+          .sendMessage(anyString(), anyString(), anyString(), anyString(), any(), anyString());
+      order.verify(broadcaster).broadcast(anyString(), any(), any());
+      assertEquals(roomId.toString(), metadata.getValue().getRoomId());
+      assertEquals(sent.getId(), metadata.getValue().getMessageId());
+      assertEquals(sent.getAttachmentId(), metadata.getValue().getId());
+    }
+
+    @Test
+    void deletesTheMetadataWhenTheSendFailsOnReplyTarget() throws Exception {
+      when(messageWriteRepository.sendMessage(
+              anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+          .thenReturn(
+              MessageWriteRepository.SendResult.rejected(
+                  MessageWriteRepository.SendStatus.REPLY_NOT_FOUND));
+
+      assertThrows(NotFoundException.class, () -> send(REPLY_ID));
+
+      verify(fileMetadataRepository).delete(any(FileMetadata.class));
+      verify(broadcaster, never()).broadcast(anyString(), any(), any());
+    }
+
+    @Test
+    void deletesTheMetadataWhenTheSenderIsNotAMember() {
+      when(messageWriteRepository.sendMessage(
+              anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+          .thenReturn(
+              MessageWriteRepository.SendResult.rejected(
+                  MessageWriteRepository.SendStatus.NOT_MEMBER));
+
+      assertThrows(ForbiddenException.class, () -> send(null));
+
+      verify(fileMetadataRepository).delete(any(FileMetadata.class));
+    }
+
+    private TimelineMessageDto broadcastReplyingTo(Message replied) throws Exception {
+      stubInsertOk();
+      when(messageRepository.getById(replied.getId())).thenReturn(Optional.of(replied));
+
+      send(replied.getId());
+
+      ArgumentCaptor<TimelineMessageDto> sent = ArgumentCaptor.forClass(TimelineMessageDto.class);
+      verify(broadcaster).broadcast(eq(roomId.toString()), sent.capture(), isNull());
+      assertEquals(replied.getId(), sent.getValue().getReplyToId());
+      assertNotNull(sent.getValue().getRepliedMessage());
+      return sent.getValue().getRepliedMessage();
+    }
+
+    @Test
+    void embedsTheEditedInfoOfTheRepliedMessage() throws Exception {
+      OffsetDateTime editedAt = OffsetDateTime.parse("2026-01-01T09:30:00Z");
+      Message replied = mock(Message.class);
+      when(replied.getId()).thenReturn(REPLY_ID);
+      when(replied.getRoomId()).thenReturn(roomId.toString());
+      when(replied.getSenderId()).thenReturn("other");
+      when(replied.getText()).thenReturn("new text");
+      when(replied.getCreatedAt()).thenReturn(OffsetDateTime.parse("2026-01-01T09:00:00Z"));
+      when(replied.isEdited()).thenReturn(true);
+      when(replied.getUpdatedAt()).thenReturn(editedAt);
+
+      TimelineMessageDto repliedDto = broadcastReplyingTo(replied);
+
+      assertEquals(editedAt, repliedDto.getEditedInfo().getEditedAt());
+      assertEquals("new text", repliedDto.getText());
+    }
+
+    @Test
+    void embedsTheDeletedInfoOfTheRepliedMessage() throws Exception {
+      OffsetDateTime deletedAt = OffsetDateTime.parse("2026-01-01T09:30:00Z");
+      Message replied =
+          Message.create()
+              .id(REPLY_ID)
+              .roomId(roomId.toString())
+              .senderId("other")
+              .text("")
+              .deleted(true)
+              .deletedAt(deletedAt)
+              .createdAt(OffsetDateTime.parse("2026-01-01T09:00:00Z"));
+
+      TimelineMessageDto repliedDto = broadcastReplyingTo(replied);
+
+      assertEquals("other", repliedDto.getDeletedInfo().getDeletedBy());
+      assertEquals(deletedAt, repliedDto.getDeletedInfo().getDeletedAt());
+    }
+
+    @Test
+    void embedsTheForwardedInfoOfTheRepliedMessage() throws Exception {
+      OffsetDateTime originalSentAt = OffsetDateTime.parse("2025-12-31T08:00:00Z");
+      Message replied =
+          Message.create()
+              .id(REPLY_ID)
+              .roomId(roomId.toString())
+              .senderId("forwarder")
+              .text("hello")
+              .forwarded(true)
+              .forwardedSenderId("author")
+              .forwardedAt(originalSentAt)
+              .createdAt(OffsetDateTime.parse("2026-01-01T09:00:00Z"));
+
+      TimelineMessageDto repliedDto = broadcastReplyingTo(replied);
+
+      assertEquals("author", repliedDto.getForwardedInfo().getOriginalSenderId());
+      assertEquals(originalSentAt, repliedDto.getForwardedInfo().getOriginalSentAt());
     }
   }
 
@@ -1127,15 +1087,14 @@ public class AttachmentServiceImplTest {
               .build();
       when(fileMetadataRepository.getById(attachmentUuid.toString()))
           .thenReturn(Optional.of(expectedMetadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
 
       attachmentService.deleteAttachment(attachmentUuid, currentUser);
 
       verify(fileMetadataRepository, times(1)).getById(attachmentUuid.toString());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
       verify(storagesService, times(1)).deleteFile(attachmentUuid.toString(), user2Id.toString());
       verify(fileMetadataRepository, times(1)).delete(expectedMetadata);
-      verifyNoMoreInteractions(fileMetadataRepository, roomService, storagesService);
+      verifyNoMoreInteractions(fileMetadataRepository, roomAccess, storagesService);
       verifyNoInteractions(previewClient);
     }
 
@@ -1155,7 +1114,6 @@ public class AttachmentServiceImplTest {
               .build();
       when(fileMetadataRepository.getById(attachmentUuid.toString()))
           .thenReturn(Optional.of(expectedMetadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
 
       attachmentService.deleteAttachment(attachmentUuid, currentUser);
 
@@ -1181,7 +1139,6 @@ public class AttachmentServiceImplTest {
               .build();
       when(fileMetadataRepository.getById(attachmentUuid.toString()))
           .thenReturn(Optional.of(expectedMetadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
       doThrow(new RuntimeException("previewer unreachable"))
           .when(previewClient)
           .deleteVideoPreview(any());
@@ -1190,6 +1147,32 @@ public class AttachmentServiceImplTest {
 
       verify(fileMetadataRepository, times(1)).delete(expectedMetadata);
       verify(previewClient, timeout(1000)).deleteVideoPreview(any());
+    }
+
+    @Test
+    @DisplayName("Throws a forbidden exception if a room owner deletes another user's attachment")
+    void deleteAttachment_roomOwnerIsNotUploader() {
+      UUID attachmentUuid = UUID.randomUUID();
+      UserPrincipal currentUser = UserPrincipal.create(user1Id);
+      FileMetadata expectedMetadata =
+          FileMetadataBuilder.create()
+              .id(attachmentUuid.toString())
+              .name("temp.pdf")
+              .mimeType("application/pdf")
+              .type(FileMetadataType.ATTACHMENT)
+              .userId(user2Id.toString())
+              .roomId(roomId.toString())
+              .build();
+      when(fileMetadataRepository.getById(attachmentUuid.toString()))
+          .thenReturn(Optional.of(expectedMetadata));
+
+      assertThrows(
+          ForbiddenException.class,
+          () -> attachmentService.deleteAttachment(attachmentUuid, currentUser));
+
+      verify(fileMetadataRepository, times(1)).getById(attachmentUuid.toString());
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
+      verifyNoMoreInteractions(fileMetadataRepository, roomAccess, storagesService);
     }
 
     @Test
@@ -1204,7 +1187,7 @@ public class AttachmentServiceImplTest {
           () -> attachmentService.deleteAttachment(attachmentUuid, currentUser));
 
       verify(fileMetadataRepository, times(1)).getById(attachmentUuid.toString());
-      verifyNoMoreInteractions(fileMetadataRepository, roomService, storagesService);
+      verifyNoMoreInteractions(fileMetadataRepository, roomAccess, storagesService);
     }
 
     @Test
@@ -1223,16 +1206,15 @@ public class AttachmentServiceImplTest {
               .build();
       when(fileMetadataRepository.getById(attachmentUuid.toString()))
           .thenReturn(Optional.of(expectedMetadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false))
-          .thenThrow(new NotFoundException());
+      doThrow(new NotFoundException()).when(roomAccess).requireMember(roomId, currentUser);
 
       assertThrows(
           NotFoundException.class,
           () -> attachmentService.deleteAttachment(attachmentUuid, currentUser));
 
       verify(fileMetadataRepository, times(1)).getById(attachmentUuid.toString());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoMoreInteractions(fileMetadataRepository, roomService, storagesService);
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
+      verifyNoMoreInteractions(fileMetadataRepository, roomAccess, storagesService);
     }
 
     @Test
@@ -1251,7 +1233,6 @@ public class AttachmentServiceImplTest {
               .build();
       when(fileMetadataRepository.getById(attachmentUuid.toString()))
           .thenReturn(Optional.of(expectedMetadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
       doThrow(new StorageException())
           .when(storagesService)
           .deleteFile(attachmentUuid.toString(), user2Id.toString());
@@ -1261,13 +1242,13 @@ public class AttachmentServiceImplTest {
           () -> attachmentService.deleteAttachment(attachmentUuid, currentUser));
 
       verify(fileMetadataRepository, times(1)).getById(attachmentUuid.toString());
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
       verify(storagesService, times(1)).deleteFile(attachmentUuid.toString(), user2Id.toString());
-      verifyNoMoreInteractions(fileMetadataRepository, roomService, storagesService);
+      verifyNoMoreInteractions(fileMetadataRepository, roomAccess, storagesService);
     }
 
     @Test
-    @DisplayName("Throws a forbidden exception if authenticated user isn't the attachment owner")
+    @DisplayName("Throws a forbidden exception if authenticated user isn't attachment owner")
     void deleteAttachment_testAuthenticatedUserIsNotAttachmentOwner() {
       UUID attachmentUuid = UUID.randomUUID();
       UserPrincipal currentUser = UserPrincipal.create(user3Id);
@@ -1282,11 +1263,224 @@ public class AttachmentServiceImplTest {
               .build();
       when(fileMetadataRepository.getById(attachmentUuid.toString()))
           .thenReturn(Optional.of(expectedMetadata));
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
 
       assertThrows(
           ForbiddenException.class,
           () -> attachmentService.deleteAttachment(attachmentUuid, currentUser));
+    }
+  }
+
+  @Nested
+  @DisplayName("Bulk delete room attachments tests")
+  class BulkDeleteRoomAttachmentsTests {
+
+    @Test
+    @DisplayName("Room member successfully bulk-deletes their own attachments in the room")
+    void bulkDeleteRoomAttachments_testOk() {
+      UUID file1Id = UUID.randomUUID();
+      UUID file2Id = UUID.randomUUID();
+      UserPrincipal currentUser = UserPrincipal.create(user2Id);
+      when(fileMetadataRepository.getIdsByIdsAndRoomIdAndUserId(
+              List.of(file1Id.toString(), file2Id.toString()),
+              roomId.toString(),
+              user2Id.toString()))
+          .thenReturn(List.of(file1Id.toString(), file2Id.toString()));
+      // deleteFileList returns the FAILED ids; empty => all succeeded
+      when(storagesService.deleteFileList(
+              List.of(file1Id.toString(), file2Id.toString()), user2Id.toString()))
+          .thenReturn(List.of());
+
+      BulkDeleteResult result =
+          attachmentService.bulkDeleteRoomAttachments(
+              roomId, List.of(file1Id, file2Id), currentUser);
+
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
+      verify(fileMetadataRepository, times(1))
+          .getIdsByIdsAndRoomIdAndUserId(
+              List.of(file1Id.toString(), file2Id.toString()),
+              roomId.toString(),
+              user2Id.toString());
+      verify(storagesService, times(1))
+          .deleteFileList(List.of(file1Id.toString(), file2Id.toString()), user2Id.toString());
+      verify(fileMetadataRepository, times(1))
+          .deleteByIds(List.of(file1Id.toString(), file2Id.toString()));
+      verifyNoMoreInteractions(roomAccess, fileMetadataRepository, storagesService);
+      verify(previewClient, timeout(1000).times(2)).deleteVideoPreview(any());
+      assertEquals(List.of(file1Id, file2Id), result.successIds());
+      assertEquals(List.of(), result.failedIds());
+    }
+
+    @Test
+    @DisplayName("Returns partial success when some attachments fail to delete from storage")
+    void bulkDeleteRoomAttachments_partialFailure() {
+      UUID file1Id = UUID.randomUUID();
+      UUID file2Id = UUID.randomUUID();
+      UserPrincipal currentUser = UserPrincipal.create(user2Id);
+      when(fileMetadataRepository.getIdsByIdsAndRoomIdAndUserId(
+              List.of(file1Id.toString(), file2Id.toString()),
+              roomId.toString(),
+              user2Id.toString()))
+          .thenReturn(List.of(file1Id.toString(), file2Id.toString()));
+      // deleteFileList returns the FAILED ids; file2 failed => file1 succeeded
+      when(storagesService.deleteFileList(
+              List.of(file1Id.toString(), file2Id.toString()), user2Id.toString()))
+          .thenReturn(List.of(file2Id.toString()));
+
+      BulkDeleteResult result =
+          attachmentService.bulkDeleteRoomAttachments(
+              roomId, List.of(file1Id, file2Id), currentUser);
+
+      verify(fileMetadataRepository, times(1)).deleteByIds(List.of(file1Id.toString()));
+      assertEquals(List.of(file1Id), result.successIds());
+      assertEquals(List.of(file2Id), result.failedIds());
+    }
+
+    @Test
+    @DisplayName("Throws ForbiddenException when user is not a room member")
+    void bulkDeleteRoomAttachments_testNotMember() {
+      UUID file1Id = UUID.randomUUID();
+      UserPrincipal currentUser = UserPrincipal.create(user3Id);
+      doThrow(new ForbiddenException()).when(roomAccess).requireMember(roomId, currentUser);
+
+      assertThrows(
+          ForbiddenException.class,
+          () -> attachmentService.bulkDeleteRoomAttachments(roomId, List.of(file1Id), currentUser));
+
+      verify(roomAccess, times(1)).requireMember(roomId, currentUser);
+      verifyNoInteractions(fileMetadataRepository, storagesService);
+    }
+
+    @Test
+    @DisplayName(
+        "Throws ForbiddenException when attachments are not found, not in room, or not owned")
+    void bulkDeleteRoomAttachments_testAccessDenied() {
+      UUID file1Id = UUID.randomUUID();
+      UUID file2Id = UUID.randomUUID();
+      UserPrincipal currentUser = UserPrincipal.create(user2Id);
+      when(fileMetadataRepository.getIdsByIdsAndRoomIdAndUserId(
+              List.of(file1Id.toString(), file2Id.toString()),
+              roomId.toString(),
+              user2Id.toString()))
+          .thenReturn(List.of(file1Id.toString()));
+
+      assertThrows(
+          ForbiddenException.class,
+          () ->
+              attachmentService.bulkDeleteRoomAttachments(
+                  roomId, List.of(file1Id, file2Id), currentUser));
+
+      verify(fileMetadataRepository, times(1))
+          .getIdsByIdsAndRoomIdAndUserId(
+              List.of(file1Id.toString(), file2Id.toString()),
+              roomId.toString(),
+              user2Id.toString());
+      verifyNoInteractions(storagesService);
+      verifyNoMoreInteractions(fileMetadataRepository);
+    }
+  }
+
+  @Nested
+  @DisplayName("Delete attachment files tests")
+  class DeleteAttachmentFilesTests {
+
+    @Test
+    @DisplayName("Deletes the stored files and leaves the metadata untouched")
+    void deleteAttachmentFiles_testOk() {
+      String file1Id = UUID.randomUUID().toString();
+      String file2Id = UUID.randomUUID().toString();
+      when(storagesService.deleteFileList(List.of(file1Id, file2Id), user1Id.toString()))
+          .thenReturn(List.of(file2Id));
+
+      attachmentService.deleteAttachmentFiles(
+          List.of(file1Id, file2Id), UserPrincipal.create(user1Id));
+
+      verify(storagesService, times(1))
+          .deleteFileList(List.of(file1Id, file2Id), user1Id.toString());
+      verifyNoMoreInteractions(storagesService, fileMetadataRepository);
+    }
+
+    @Test
+    @DisplayName("Does nothing when there are no files")
+    void deleteAttachmentFiles_noFiles() {
+      attachmentService.deleteAttachmentFiles(List.of(), UserPrincipal.create(user1Id));
+
+      verifyNoInteractions(storagesService, fileMetadataRepository, previewClient);
+    }
+
+    @Test
+    @DisplayName("Does not propagate a storage failure")
+    void deleteAttachmentFiles_storageFails() {
+      String fileId = UUID.randomUUID().toString();
+      when(storagesService.deleteFileList(List.of(fileId), user1Id.toString()))
+          .thenThrow(new StorageException("storage down"));
+
+      assertDoesNotThrow(
+          () ->
+              attachmentService.deleteAttachmentFiles(
+                  List.of(fileId), UserPrincipal.create(user1Id)));
+
+      verifyNoInteractions(fileMetadataRepository, previewClient);
+    }
+  }
+
+  @Nested
+  @DisplayName("Delete attachments by ids tests")
+  class DeleteAttachmentsByIdsTests {
+
+    @Test
+    @DisplayName("Correctly deletes all room attachments")
+    void deleteAttachmentsByIds_testOk() {
+      String file1Id = UUID.randomUUID().toString();
+      String file2Id = UUID.randomUUID().toString();
+
+      // deleteFileList returns the FAILED ids; empty => all succeeded
+      when(storagesService.deleteFileList(List.of(file1Id, file2Id), user1Id.toString()))
+          .thenReturn(List.of());
+
+      attachmentService.deleteAttachmentsByIds(
+          List.of(file1Id, file2Id), UserPrincipal.create(user1Id));
+
+      verify(storagesService, times(1))
+          .deleteFileList(List.of(file1Id, file2Id), user1Id.toString());
+      verify(fileMetadataRepository, times(1)).deleteByIds(List.of(file1Id, file2Id));
+      verifyNoMoreInteractions(storagesService, fileMetadataRepository);
+      verify(previewClient, timeout(1000).times(2)).deleteVideoPreview(any());
+    }
+
+    @Test
+    @DisplayName("Only deletes room's attachments deleted also from storage service")
+    void deleteAttachmentsByIds_onlyFilesDeletedAlsoFromStorageService() {
+      String file1Id = UUID.randomUUID().toString();
+      String file2Id = UUID.randomUUID().toString();
+
+      // deleteFileList returns the FAILED ids; file2 failed => only file1 deleted from storage
+      when(storagesService.deleteFileList(List.of(file1Id, file2Id), user1Id.toString()))
+          .thenReturn(List.of(file2Id));
+
+      attachmentService.deleteAttachmentsByIds(
+          List.of(file1Id, file2Id), UserPrincipal.create(user1Id));
+
+      verify(storagesService, times(1))
+          .deleteFileList(List.of(file1Id, file2Id), user1Id.toString());
+      verify(fileMetadataRepository, times(1)).deleteByIds(List.of(file1Id));
+      verifyNoMoreInteractions(storagesService, fileMetadataRepository);
+    }
+
+    @Test
+    @DisplayName("Correctly deletes no attachments if storage service fails")
+    void deleteAttachmentsByIds_storageServiceFailed() {
+      String file1Id = UUID.randomUUID().toString();
+      String file2Id = UUID.randomUUID().toString();
+
+      when(storagesService.deleteFileList(List.of(file1Id, file2Id), user1Id.toString()))
+          .thenThrow(StorageException.class);
+
+      attachmentService.deleteAttachmentsByIds(
+          List.of(file1Id, file2Id), UserPrincipal.create(user1Id));
+
+      verify(storagesService, times(1))
+          .deleteFileList(List.of(file1Id, file2Id), user1Id.toString());
+      verifyNoMoreInteractions(storagesService, fileMetadataRepository);
     }
   }
 
@@ -1324,13 +1518,13 @@ public class AttachmentServiceImplTest {
               eq(roomId.toString()), eq(FileMetadataType.ATTACHMENT), any(AttachmentFilter.class)))
           .thenReturn(1L);
 
-      AttachmentsPaginationDto result =
+      AttachmentsPage result =
           attachmentService.getAttachmentInfoByRoomId(roomId, 10, null, filter, currentUser);
 
-      assertEquals(1, result.getAttachments().size());
-      assertEquals(1L, result.getTotal());
-      assertEquals(user2Id, result.getAttachments().get(0).getUserId());
-      assertNull(result.getCursor());
+      assertEquals(1, result.attachments().size());
+      assertEquals(1L, result.total());
+      assertEquals(user2Id.toString(), result.attachments().get(0).getUserId());
+      assertNull(result.cursor());
     }
 
     @Test
@@ -1360,11 +1554,11 @@ public class AttachmentServiceImplTest {
                       .updatedAt(ts)
                       .build()));
 
-      AttachmentsPaginationDto result =
+      AttachmentsPage result =
           attachmentService.getAttachmentInfoByRoomId(roomId, 10, null, attachFilter, currentUser);
 
-      assertEquals(1, result.getAttachments().size());
-      assertEquals("application/pdf", result.getAttachments().get(0).getMimeType());
+      assertEquals(1, result.attachments().size());
+      assertEquals("application/pdf", result.attachments().get(0).getMimeType());
     }
 
     @Test
@@ -1395,10 +1589,10 @@ public class AttachmentServiceImplTest {
                       .updatedAt(base)
                       .build()));
 
-      AttachmentsPaginationDto result =
+      AttachmentsPage result =
           attachmentService.getAttachmentInfoByRoomId(roomId, 10, null, attachFilter, currentUser);
 
-      assertEquals(1, result.getAttachments().size());
+      assertEquals(1, result.attachments().size());
     }
 
     @Test
@@ -1428,11 +1622,11 @@ public class AttachmentServiceImplTest {
                       .updatedAt(ts)
                       .build()));
 
-      AttachmentsPaginationDto result =
+      AttachmentsPage result =
           attachmentService.getAttachmentInfoByRoomId(roomId, 10, null, attachFilter, currentUser);
 
-      assertEquals(1, result.getAttachments().size());
-      assertEquals(2048L, result.getAttachments().get(0).getSize());
+      assertEquals(1, result.attachments().size());
+      assertEquals(2048L, result.attachments().get(0).getOriginalSize());
     }
 
     @Test
@@ -1486,17 +1680,17 @@ public class AttachmentServiceImplTest {
                       .updatedAt(ts)
                       .build()));
 
-      AttachmentsPaginationDto result =
+      AttachmentsPage result =
           attachmentService.getAttachmentInfoByRoomId(roomId, 2, null, attachFilter, currentUser);
 
-      assertEquals(2, result.getAttachments().size());
-      assertNotNull(result.getCursor());
+      assertEquals(2, result.attachments().size());
+      assertNotNull(result.cursor());
       String expectedCursor =
           Base64.getEncoder()
               .encodeToString(
                   objectMapper.writeValueAsBytes(
                       PaginationFilter.create(file2Id.toString(), null, 2000L, "size", "desc")));
-      assertEquals(expectedCursor, result.getCursor());
+      assertEquals(expectedCursor, result.cursor());
     }
 
     @Test
@@ -1512,11 +1706,11 @@ public class AttachmentServiceImplTest {
               any(AttachmentFilter.class)))
           .thenReturn(List.of());
 
-      AttachmentsPaginationDto result =
+      AttachmentsPage result =
           attachmentService.getAttachmentInfoByRoomId(roomId, 10, null, attachFilter, currentUser);
 
-      assertEquals(0, result.getAttachments().size());
-      assertNull(result.getCursor());
+      assertEquals(0, result.attachments().size());
+      assertNull(result.cursor());
     }
 
     @Test
@@ -1531,7 +1725,6 @@ public class AttachmentServiceImplTest {
                   objectMapper.writeValueAsBytes(
                       PaginationFilter.create(someId.toString(), null, 2000L, "size", "desc")));
       AttachmentFilter attachFilter = AttachmentFilter.create().sortBy("created_at").order("desc");
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
 
       assertThrows(
           BadRequestException.class,
@@ -1547,7 +1740,6 @@ public class AttachmentServiceImplTest {
     void getAttachmentInfoByRoomId_malformedCursorThrowsBadRequest() {
       UserPrincipal currentUser = UserPrincipal.create(user1Id);
       String cursor = Base64.getEncoder().encodeToString("not-valid-json".getBytes());
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
 
       assertThrows(
           BadRequestException.class,
@@ -1568,7 +1760,6 @@ public class AttachmentServiceImplTest {
                   objectMapper.writeValueAsBytes(
                       PaginationFilter.create(someId.toString(), ts, null)));
       AttachmentFilter attachFilter = AttachmentFilter.create().sortBy("created_at").order("desc");
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
       when(fileMetadataRepository.getByRoomIdAndType(
               eq(roomId.toString()),
               eq(FileMetadataType.ATTACHMENT),
@@ -1577,12 +1768,12 @@ public class AttachmentServiceImplTest {
               any(AttachmentFilter.class)))
           .thenReturn(List.of());
 
-      AttachmentsPaginationDto result =
+      AttachmentsPage result =
           attachmentService.getAttachmentInfoByRoomId(
               roomId, 10, cursor, attachFilter, currentUser);
 
-      assertEquals(0, result.getAttachments().size());
-      assertNull(result.getCursor());
+      assertEquals(0, result.attachments().size());
+      assertNull(result.cursor());
     }
 
     @Test
@@ -1636,17 +1827,17 @@ public class AttachmentServiceImplTest {
                       .updatedAt(ts)
                       .build()));
 
-      AttachmentsPaginationDto result =
+      AttachmentsPage result =
           attachmentService.getAttachmentInfoByRoomId(roomId, 2, null, attachFilter, currentUser);
 
-      assertEquals(2, result.getAttachments().size());
-      assertNotNull(result.getCursor());
+      assertEquals(2, result.attachments().size());
+      assertNotNull(result.cursor());
       String expectedCursor =
           Base64.getEncoder()
               .encodeToString(
                   objectMapper.writeValueAsBytes(
                       PaginationFilter.create(file2Id.toString(), null, 1000L, "size", "asc")));
-      assertEquals(expectedCursor, result.getCursor());
+      assertEquals(expectedCursor, result.cursor());
     }
 
     @Test
@@ -1676,202 +1867,62 @@ public class AttachmentServiceImplTest {
                       .updatedAt(ts)
                       .build()));
 
-      AttachmentsPaginationDto result =
+      AttachmentsPage result =
           attachmentService.getAttachmentInfoByRoomId(roomId, 10, null, attachFilter, currentUser);
 
-      assertEquals(1, result.getAttachments().size());
-      assertEquals("image/png", result.getAttachments().get(0).getMimeType());
-      assertNull(result.getCursor());
+      assertEquals(1, result.attachments().size());
+      assertEquals("image/png", result.attachments().get(0).getMimeType());
+      assertNull(result.cursor());
     }
   }
 
   @Nested
-  @DisplayName("Bulk delete room attachments tests")
-  class BulkDeleteRoomAttachmentsTests {
+  @DisplayName("Copy video preview tests")
+  class CopyVideoPreviewTests {
 
-    @Test
-    @DisplayName("Room member successfully bulk-deletes their own attachments in the room")
-    void bulkDeleteRoomAttachments_testOk() {
-      UUID file1Id = UUID.randomUUID();
-      UUID file2Id = UUID.randomUUID();
-      UserPrincipal currentUser = UserPrincipal.create(user2Id);
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
-      when(fileMetadataRepository.getIdsByIdsAndRoomIdAndUserId(
-              List.of(file1Id.toString(), file2Id.toString()),
-              roomId.toString(),
-              user2Id.toString()))
-          .thenReturn(List.of(file1Id.toString(), file2Id.toString()));
-      when(storagesService.deleteFileList(
-              List.of(file1Id.toString(), file2Id.toString()), user2Id.toString()))
-          .thenReturn(List.of());
-
-      BulkDeleteAttachmentsResponseDto result =
-          attachmentService.bulkDeleteRoomAttachments(
-              roomId, List.of(file1Id, file2Id), currentUser);
-
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verify(fileMetadataRepository, times(1))
-          .getIdsByIdsAndRoomIdAndUserId(
-              List.of(file1Id.toString(), file2Id.toString()),
-              roomId.toString(),
-              user2Id.toString());
-      verify(storagesService, times(1))
-          .deleteFileList(List.of(file1Id.toString(), file2Id.toString()), user2Id.toString());
-      verify(fileMetadataRepository, times(1))
-          .deleteByIds(List.of(file1Id.toString(), file2Id.toString()));
-      verifyNoMoreInteractions(roomService, fileMetadataRepository, storagesService);
-      assertEquals(List.of(file1Id, file2Id), result.getSuccessIds());
-      assertEquals(List.of(), result.getFailedIds());
-      ArgumentCaptor<Query> parametersCapture = ArgumentCaptor.forClass(Query.class);
-      verify(previewClient, timeout(1000).times(2)).deleteVideoPreview(parametersCapture.capture());
-      assertEquals(
-          List.of(file1Id.toString(), file2Id.toString()).stream().sorted().toList(),
-          parametersCapture.getAllValues().stream().map(Query::getFileId).sorted().toList());
+    private FileMetadata source(String mimeType) {
+      return FileMetadata.create()
+          .id(UUID.randomUUID().toString())
+          .name("clip")
+          .originalSize(1024L)
+          .mimeType(mimeType)
+          .type(FileMetadataType.ATTACHMENT)
+          .userId(UUID.randomUUID().toString())
+          .roomId(UUID.randomUUID().toString());
     }
 
     @Test
-    @DisplayName("Returns partial success when some attachments fail to delete from storage")
-    void bulkDeleteRoomAttachments_partialFailure() {
-      UUID file1Id = UUID.randomUUID();
-      UUID file2Id = UUID.randomUUID();
-      UserPrincipal currentUser = UserPrincipal.create(user2Id);
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
-      when(fileMetadataRepository.getIdsByIdsAndRoomIdAndUserId(
-              List.of(file1Id.toString(), file2Id.toString()),
-              roomId.toString(),
-              user2Id.toString()))
-          .thenReturn(List.of(file1Id.toString(), file2Id.toString()));
-      when(storagesService.deleteFileList(
-              List.of(file1Id.toString(), file2Id.toString()), user2Id.toString()))
-          .thenReturn(List.of(file2Id.toString()));
+    @DisplayName("Copies the preview frame of a video from its uploader to the copy's owner")
+    void copyVideoPreview_video_copiesPreviewAsync() {
+      FileMetadata source = source("video/mp4");
 
-      BulkDeleteAttachmentsResponseDto result =
-          attachmentService.bulkDeleteRoomAttachments(
-              roomId, List.of(file1Id, file2Id), currentUser);
+      attachmentService.copyVideoPreview(source, "copy-id", "copy-owner");
 
-      verify(fileMetadataRepository, times(1)).deleteByIds(List.of(file1Id.toString()));
-      assertEquals(List.of(file1Id), result.getSuccessIds());
-      assertEquals(List.of(file2Id), result.getFailedIds());
+      ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
+      verify(previewClient, timeout(1000))
+          .copyVideoPreview(query.capture(), eq("copy-id"), eq("copy-owner"));
+      assertEquals(source.getId(), query.getValue().getFileId());
+      assertEquals(source.getUserId(), query.getValue().getOwnerId());
     }
 
     @Test
-    @DisplayName("Throws ForbiddenException when user is not a room member")
-    void bulkDeleteRoomAttachments_testNotMember() {
-      UUID file1Id = UUID.randomUUID();
-      UserPrincipal currentUser = UserPrincipal.create(user3Id);
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false))
-          .thenThrow(new ForbiddenException());
+    @DisplayName("Does nothing for an attachment that is not a video")
+    void copyVideoPreview_notVideo_noCopy() {
+      attachmentService.copyVideoPreview(source("image/png"), "copy-id", "copy-owner");
 
-      assertThrows(
-          ForbiddenException.class,
-          () -> attachmentService.bulkDeleteRoomAttachments(roomId, List.of(file1Id), currentUser));
-
-      verify(roomService, times(1)).getRoomAndValidateUser(roomId, currentUser, false);
-      verifyNoInteractions(fileMetadataRepository, storagesService);
+      verify(previewClient, after(300).never()).copyVideoPreview(any(), any(), any());
     }
 
     @Test
-    @DisplayName(
-        "Throws ForbiddenException when attachments are not found, not in room, or not owned")
-    void bulkDeleteRoomAttachments_testAccessDenied() {
-      UUID file1Id = UUID.randomUUID();
-      UUID file2Id = UUID.randomUUID();
-      UserPrincipal currentUser = UserPrincipal.create(user2Id);
-      when(roomService.getRoomAndValidateUser(roomId, currentUser, false)).thenReturn(room1);
-      when(fileMetadataRepository.getIdsByIdsAndRoomIdAndUserId(
-              List.of(file1Id.toString(), file2Id.toString()),
-              roomId.toString(),
-              user2Id.toString()))
-          .thenReturn(List.of(file1Id.toString()));
+    @DisplayName("A preview service failure is swallowed")
+    void copyVideoPreview_previewFailure_swallowed() {
+      doThrow(new RuntimeException("previewer unreachable"))
+          .when(previewClient)
+          .copyVideoPreview(any(), any(), any());
 
-      assertThrows(
-          ForbiddenException.class,
-          () ->
-              attachmentService.bulkDeleteRoomAttachments(
-                  roomId, List.of(file1Id, file2Id), currentUser));
-
-      verify(fileMetadataRepository, times(1))
-          .getIdsByIdsAndRoomIdAndUserId(
-              List.of(file1Id.toString(), file2Id.toString()),
-              roomId.toString(),
-              user2Id.toString());
-      verifyNoInteractions(storagesService);
-      verifyNoMoreInteractions(fileMetadataRepository);
-    }
-  }
-
-  @Nested
-  @DisplayName("Delete attachments by room id tests")
-  class DeleteAttachmentsByRoomIdTests {
-
-    @Test
-    @DisplayName("Correctly deletes all room attachments when storage succeeds for all")
-    void deleteAttachmentsByRoomId_testOk() {
-      String file1Id = UUID.randomUUID().toString();
-      String file2Id = UUID.randomUUID().toString();
-
-      when(fileMetadataRepository.getIdsByRoomIdAndType(
-              roomId.toString(), FileMetadataType.ATTACHMENT))
-          .thenReturn(List.of(file1Id, file2Id));
-      when(storagesService.deleteFileList(List.of(file1Id, file2Id), user1Id.toString()))
-          .thenReturn(List.of());
-
-      attachmentService.deleteAttachmentsByRoomId(roomId, UserPrincipal.create(user1Id));
-
-      verify(fileMetadataRepository, times(1))
-          .getIdsByRoomIdAndType(roomId.toString(), FileMetadataType.ATTACHMENT);
-      verify(storagesService, times(1))
-          .deleteFileList(List.of(file1Id, file2Id), user1Id.toString());
-      verify(fileMetadataRepository, times(1)).deleteByIds(List.of(file1Id, file2Id));
-      verifyNoMoreInteractions(storagesService, fileMetadataRepository);
-      ArgumentCaptor<Query> parametersCapture = ArgumentCaptor.forClass(Query.class);
-      verify(previewClient, timeout(1000).times(2)).deleteVideoPreview(parametersCapture.capture());
-      assertEquals(
-          List.of(file1Id, file2Id).stream().sorted().toList(),
-          parametersCapture.getAllValues().stream().map(Query::getFileId).sorted().toList());
-    }
-
-    @Test
-    @DisplayName("Only deletes DB records for attachments successfully deleted from storage")
-    void deleteAttachmentsByRoomId_partialStorageFailure() {
-      String file1Id = UUID.randomUUID().toString();
-      String file2Id = UUID.randomUUID().toString();
-
-      when(fileMetadataRepository.getIdsByRoomIdAndType(
-              roomId.toString(), FileMetadataType.ATTACHMENT))
-          .thenReturn(List.of(file1Id, file2Id));
-      when(storagesService.deleteFileList(List.of(file1Id, file2Id), user1Id.toString()))
-          .thenReturn(List.of(file2Id));
-
-      attachmentService.deleteAttachmentsByRoomId(roomId, UserPrincipal.create(user1Id));
-
-      verify(fileMetadataRepository, times(1))
-          .getIdsByRoomIdAndType(roomId.toString(), FileMetadataType.ATTACHMENT);
-      verify(storagesService, times(1))
-          .deleteFileList(List.of(file1Id, file2Id), user1Id.toString());
-      verify(fileMetadataRepository, times(1)).deleteByIds(List.of(file1Id));
-      verifyNoMoreInteractions(storagesService, fileMetadataRepository);
-    }
-
-    @Test
-    @DisplayName("Correctly deletes no attachments if storage service fails")
-    void deleteAttachmentsByRoomId_storageServiceFailed() {
-      String file1Id = UUID.randomUUID().toString();
-      String file2Id = UUID.randomUUID().toString();
-
-      when(fileMetadataRepository.getIdsByRoomIdAndType(
-              roomId.toString(), FileMetadataType.ATTACHMENT))
-          .thenReturn(List.of(file1Id, file2Id));
-      when(storagesService.deleteFileList(List.of(file1Id, file2Id), user1Id.toString()))
-          .thenThrow(StorageException.class);
-
-      attachmentService.deleteAttachmentsByRoomId(roomId, UserPrincipal.create(user1Id));
-
-      verify(fileMetadataRepository, times(1))
-          .getIdsByRoomIdAndType(roomId.toString(), FileMetadataType.ATTACHMENT);
-      verify(storagesService, times(1))
-          .deleteFileList(List.of(file1Id, file2Id), user1Id.toString());
-      verifyNoMoreInteractions(storagesService, fileMetadataRepository);
+      assertDoesNotThrow(
+          () -> attachmentService.copyVideoPreview(source("video/mp4"), "copy-id", "copy-owner"));
+      verify(previewClient, timeout(1000)).copyVideoPreview(any(), any(), any());
     }
   }
 }

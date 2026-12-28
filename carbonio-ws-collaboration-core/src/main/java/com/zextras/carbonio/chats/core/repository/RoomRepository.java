@@ -62,9 +62,25 @@ public interface RoomRepository {
   Room update(Room room);
 
   /**
+   * Sets the room picture update time and the update time to the database clock
+   *
+   * @param room {@link Room} whose picture changed
+   * @return {@link Room} refreshed with the stored times
+   */
+  Room markPictureUpdated(Room room);
+
+  /**
    * Deletes a {@link Room} by its identifier
    *
    * @param roomId room identifier
    */
   void delete(String roomId);
+
+  /**
+   * Gets the user IDs, currently online, who share at least one room with the given user
+   *
+   * @param userId user identifier
+   * @return list of online user IDs who share a room with this user
+   */
+  List<String> getOnlineUserIdsSharingRoomWith(String userId);
 }

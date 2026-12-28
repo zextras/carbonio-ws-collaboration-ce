@@ -4,10 +4,14 @@
 
 package com.zextras.carbonio.chats.it.tools;
 
+import com.rabbitmq.client.BuiltinExchangeType;
+import com.rabbitmq.client.Channel;
+import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
 import com.zextras.carbonio.chats.core.config.ConfigName;
 import com.zextras.carbonio.chats.it.config.InMemoryConfigStore;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -16,6 +20,7 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.extension.ExtensionContext.Store.CloseableResource;
 import org.testcontainers.containers.GenericContainer;
@@ -50,6 +55,20 @@ public class RabbitMqBroker implements CloseableResource {
     InMemoryConfigStore.set(ConfigName.EVENT_DISPATCHER_USER_PASSWORD, PASSWORD);
     InMemoryConfigStore.set(
         ConfigName.NETWORK_RECOVERY_INTERVAL_IN_MILLI, String.valueOf(RECOVERY_INTERVAL_MILLIS));
+    declareEventsExchange();
+  }
+
+  // in production wsc.events is durable and always there: publishing to a missing exchange
+  // makes the broker close the publisher channel
+  private void declareEventsExchange() {
+    try (Connection connection = connectionFactory().newConnection();
+        Channel channel = connection.createChannel()) {
+      channel.exchangeDeclare("wsc.events", BuiltinExchangeType.FANOUT, true);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    } catch (TimeoutException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   public ConnectionFactory connectionFactory() {
@@ -83,6 +102,7 @@ public class RabbitMqBroker implements CloseableResource {
         "PUT",
         "/api/permissions/%2F/" + USER,
         "{\"configure\":\".*\",\"write\":\".*\",\"read\":\".*\"}");
+    declareEventsExchange();
   }
 
   private void management(String method, String path, String json)

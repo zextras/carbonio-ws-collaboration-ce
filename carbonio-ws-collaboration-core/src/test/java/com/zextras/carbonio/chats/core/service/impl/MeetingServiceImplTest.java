@@ -6,48 +6,52 @@ package com.zextras.carbonio.chats.core.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.*;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.zextras.carbonio.async.model.*;
 import com.zextras.carbonio.async.model.MeetingDeleted;
 import com.zextras.carbonio.async.model.MeetingStarted;
 import com.zextras.carbonio.async.model.MeetingStopped;
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
+import com.zextras.carbonio.chats.core.data.entity.MeetingBuilder;
 import com.zextras.carbonio.chats.core.data.entity.Participant;
 import com.zextras.carbonio.chats.core.data.entity.ParticipantBuilder;
 import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
+import com.zextras.carbonio.chats.core.data.entity.SystemEvent;
 import com.zextras.carbonio.chats.core.data.type.MeetingType;
+import com.zextras.carbonio.chats.core.data.type.RoomType;
 import com.zextras.carbonio.chats.core.exception.ChatsHttpException;
 import com.zextras.carbonio.chats.core.exception.ConflictException;
 import com.zextras.carbonio.chats.core.exception.ForbiddenException;
 import com.zextras.carbonio.chats.core.exception.NotFoundException;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
-import com.zextras.carbonio.chats.core.mapper.MeetingMapper;
 import com.zextras.carbonio.chats.core.repository.MeetingRepository;
+import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
+import com.zextras.carbonio.chats.core.repository.RoomRepository;
+import com.zextras.carbonio.chats.core.service.ChatMessageService;
 import com.zextras.carbonio.chats.core.service.MeetingService;
 import com.zextras.carbonio.chats.core.service.MembersService;
-import com.zextras.carbonio.chats.core.service.ParticipantService;
-import com.zextras.carbonio.chats.core.service.RoomService;
+import com.zextras.carbonio.chats.core.service.RoomAccess;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
-import com.zextras.carbonio.chats.model.MeetingDto;
 import com.zextras.carbonio.chats.model.MeetingTypeDto;
-import com.zextras.carbonio.chats.model.MemberDto;
-import com.zextras.carbonio.chats.model.ParticipantDto;
-import com.zextras.carbonio.chats.model.RoomDto;
-import com.zextras.carbonio.chats.model.RoomTypeDto;
 import jakarta.ws.rs.core.Response.Status;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.*;
@@ -57,34 +61,38 @@ class MeetingServiceImplTest {
 
   private final MeetingService meetingService;
   private final MeetingRepository meetingRepository;
-  private final RoomService roomService;
+  private final RoomAccess roomAccess;
+  private final RoomRepository roomRepository;
   private final MembersService membersService;
-  private final ParticipantService participantService;
+  private final ParticipantRepository participantRepository;
   private final VideoServerService videoServerService;
   private final EventDispatcher eventDispatcher;
+  private final ChatMessageService chatMessageService;
   private final Clock clock;
-  private final MessageDispatcher messageDispatcher;
 
-  public MeetingServiceImplTest(MeetingMapper meetingMapper) {
+  public MeetingServiceImplTest() {
     this.meetingRepository = mock(MeetingRepository.class);
-    this.roomService = mock(RoomService.class);
+    this.roomAccess = mock(RoomAccess.class);
+    this.roomRepository = mock(RoomRepository.class);
     this.membersService = mock(MembersService.class);
-    this.participantService = mock(ParticipantService.class);
+    this.participantRepository = mock(ParticipantRepository.class);
     this.videoServerService = mock(VideoServerService.class);
     this.eventDispatcher = mock(EventDispatcher.class);
     this.clock = mock(Clock.class);
-    this.messageDispatcher = mock(MessageDispatcher.class);
+    this.chatMessageService = mock(ChatMessageService.class);
+    ObjectMapper objectMapper = JsonMapper.builder().addModule(new JavaTimeModule()).build();
     this.meetingService =
         new MeetingServiceImpl(
             meetingRepository,
-            meetingMapper,
-            roomService,
+            roomAccess,
+            roomRepository,
             membersService,
-            participantService,
+            participantRepository,
             videoServerService,
             eventDispatcher,
-            clock,
-            messageDispatcher);
+            chatMessageService,
+            objectMapper,
+            clock);
   }
 
   private UUID user1Id;
@@ -120,7 +128,7 @@ class MeetingServiceImplTest {
     room1 = Room.create();
     room1
         .id(room1Id.toString())
-        .type(RoomTypeDto.GROUP)
+        .type(RoomType.GROUP)
         .name("room1")
         .description("Room one")
         .subscriptions(
@@ -180,7 +188,13 @@ class MeetingServiceImplTest {
 
   @AfterEach
   void cleanup() {
-    reset(meetingRepository, roomService, participantService, membersService, videoServerService);
+    reset(
+        meetingRepository,
+        roomAccess,
+        roomRepository,
+        participantRepository,
+        membersService,
+        videoServerService);
   }
 
   @Nested
@@ -193,21 +207,31 @@ class MeetingServiceImplTest {
       UserPrincipal user = UserPrincipal.create(user1Id);
       String meetingName = "test";
       MeetingType meetingType = MeetingType.PERMANENT;
+      OffsetDateTime createdAt = OffsetDateTime.parse("2022-01-01T10:00:00Z");
       UUID meetingId = UUID.randomUUID();
       Meeting meeting =
-          Meeting.create()
-              .id(meetingId.toString())
-              .name(meetingName)
+          MeetingBuilder.create(meetingId)
+              .roomId(room1Id)
               .meetingType(meetingType)
-              .roomId(room1Id.toString())
+              .createdAt(createdAt)
+              .build()
+              .name(meetingName)
               .active(false);
-      when(roomService.getRoomAndValidateUser(room1Id, user, false)).thenReturn(room1);
+      when(roomAccess.loadForMember(room1Id, user)).thenReturn(room1);
       when(meetingRepository.insert(any(Meeting.class))).thenReturn(meeting);
 
-      MeetingDto createdMeeting =
+      Meeting createdMeeting =
           meetingService.createMeeting(user, meetingName, MeetingTypeDto.PERMANENT, room1Id, null);
-      assertEquals(createdMeeting.getId(), meetingId);
-      assertEquals(createdMeeting.getRoomId(), room1Id);
+      assertEquals(meetingId.toString(), createdMeeting.getId());
+      assertEquals(room1Id.toString(), createdMeeting.getRoomId());
+      verify(eventDispatcher, times(1))
+          .sendToUserExchange(
+              anyList(),
+              eq(
+                  MeetingCreated.create()
+                      .meetingId(meetingId)
+                      .roomId(room1Id)
+                      .createdAt(createdAt)));
     }
 
     @Test
@@ -215,7 +239,7 @@ class MeetingServiceImplTest {
     void createMeetingFromRoom_testKO() {
       UserPrincipal user = UserPrincipal.create(user1Id);
       String meetingName = "test";
-      when(roomService.getRoomAndValidateUser(room2Id, user, false)).thenReturn(room2);
+      when(roomAccess.loadForMember(room2Id, user)).thenReturn(room2);
 
       assertThrows(
           ConflictException.class,
@@ -252,12 +276,14 @@ class MeetingServiceImplTest {
               .active(true);
       String xmppMessage = "xmpp-message";
       when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
-      when(meetingRepository.update(updatedMeeting)).thenReturn(updatedMeeting);
-      when(roomService.getRoomById(roomId, currentUser))
-          .thenReturn(RoomDto.create().members(List.of(MemberDto.create().userId(user1Id))));
+      when(meetingRepository.markStarted(meeting)).thenReturn(updatedMeeting);
+      when(roomAccess.loadForMember(roomId, currentUser))
+          .thenReturn(
+              Room.create()
+                  .subscriptions(List.of(Subscription.create().userId(user1Id.toString()))));
       meetingService.startMeeting(currentUser, meetingId);
       verify(meetingRepository, times(1)).getById(meetingId.toString());
-      verify(meetingRepository, times(1)).update(updatedMeeting);
+      verify(meetingRepository, times(1)).markStarted(meeting);
       verify(videoServerService, times(1)).startMeeting(meetingId.toString());
       verify(videoServerService, times(0)).stopMeeting(meetingId.toString());
       verify(eventDispatcher, times(1))
@@ -267,6 +293,59 @@ class MeetingServiceImplTest {
                   .meetingId(meetingId)
                   .starterUser(user1Id)
                   .startedAt(OffsetDateTime.parse("2022-01-01T13:00:00Z")));
+      verifyNoMoreInteractions(videoServerService, meetingRepository);
+    }
+
+    @Test
+    @DisplayName("Starts a one-to-one meeting")
+    void startOneToOneMeeting_testOk() {
+      UserPrincipal currentUser = UserPrincipal.create(user1Id).name("bob");
+      UUID meetingId = UUID.randomUUID();
+      UUID roomId = UUID.randomUUID();
+      Meeting meeting =
+          Meeting.create()
+              .roomId(roomId.toString())
+              .name("test")
+              .meetingType(MeetingType.PERMANENT)
+              .id(meetingId.toString())
+              .active(false);
+      Meeting updatedMeeting =
+          Meeting.create()
+              .roomId(roomId.toString())
+              .name("test")
+              .meetingType(MeetingType.PERMANENT)
+              .id(meetingId.toString())
+              .startedAt(OffsetDateTime.parse("2022-01-01T13:00:00Z"))
+              .active(true);
+      when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
+      when(meetingRepository.markStarted(meeting)).thenReturn(updatedMeeting);
+      when(roomAccess.loadForMember(roomId, currentUser))
+          .thenReturn(
+              Room.create()
+                  .id(roomId.toString())
+                  .type(RoomType.ONE_TO_ONE)
+                  .meetingId(meetingId.toString())
+                  .subscriptions(
+                      List.of(
+                          Subscription.create().userId(user1Id.toString()),
+                          Subscription.create().userId(user2Id.toString()))));
+      meetingService.startMeeting(currentUser, meetingId);
+      verify(meetingRepository, times(1)).getById(meetingId.toString());
+      verify(meetingRepository, times(1)).markStarted(meeting);
+      verify(videoServerService, times(1)).startMeeting(meetingId.toString());
+      verify(videoServerService, times(0)).stopMeeting(meetingId.toString());
+      org.mockito.ArgumentCaptor<SystemEvent> inserted =
+          org.mockito.ArgumentCaptor.forClass(SystemEvent.class);
+      verify(chatMessageService).insertSystemEvent(inserted.capture());
+      assertEquals(user1Id.toString(), inserted.getValue().getActorId());
+      verify(eventDispatcher, times(1))
+          .sendToUserExchange(
+              List.of(user1Id.toString(), user2Id.toString()),
+              MeetingStarted.create()
+                  .meetingId(meetingId)
+                  .starterUser(user1Id)
+                  .startedAt(OffsetDateTime.parse("2022-01-01T13:00:00Z"))
+                  .systemEventId(inserted.getValue().getId()));
       verifyNoMoreInteractions(videoServerService, meetingRepository);
     }
 
@@ -286,25 +365,26 @@ class MeetingServiceImplTest {
               .startedAt(startedAt)
               .active(true);
       when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
-      when(roomService.getRoomById(roomId, currentUser))
+      when(roomAccess.loadForMember(roomId, currentUser))
           .thenReturn(
-              RoomDto.create()
-                  .id(roomId)
-                  .type(RoomTypeDto.ONE_TO_ONE)
-                  .meetingId(meetingId)
-                  .members(
+              Room.create()
+                  .id(roomId.toString())
+                  .type(RoomType.ONE_TO_ONE)
+                  .meetingId(meetingId.toString())
+                  .subscriptions(
                       List.of(
-                          MemberDto.create().userId(user1Id), MemberDto.create().userId(user2Id))));
+                          Subscription.create().userId(user1Id.toString()),
+                          Subscription.create().userId(user2Id.toString()))));
 
-      MeetingDto meetingDto = meetingService.startMeeting(currentUser, meetingId);
+      Meeting meetingDto = meetingService.startMeeting(currentUser, meetingId);
 
-      assertEquals(meetingId, meetingDto.getId());
+      assertEquals(meetingId.toString(), meetingDto.getId());
       assertEquals(startedAt, meetingDto.getStartedAt());
       verify(meetingRepository, times(1)).getById(meetingId.toString());
-      verify(roomService, times(1)).getRoomById(roomId, currentUser);
-      verifyNoMoreInteractions(meetingRepository, roomService);
+      verify(roomAccess, times(1)).loadForMember(roomId, currentUser);
+      verifyNoMoreInteractions(meetingRepository, roomAccess, roomRepository);
       verifyNoInteractions(
-          videoServerService, participantService, eventDispatcher, messageDispatcher);
+          videoServerService, participantRepository, eventDispatcher, chatMessageService);
     }
 
     @Test
@@ -323,15 +403,16 @@ class MeetingServiceImplTest {
               .startedAt(OffsetDateTime.parse("2022-01-01T12:00:00Z"))
               .active(true);
       when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
-      when(roomService.getRoomById(roomId, currentUser))
+      when(roomAccess.loadForMember(roomId, currentUser))
           .thenReturn(
-              RoomDto.create()
-                  .id(roomId)
-                  .type(RoomTypeDto.ONE_TO_ONE)
-                  .meetingId(meetingId)
-                  .members(
+              Room.create()
+                  .id(roomId.toString())
+                  .type(RoomType.ONE_TO_ONE)
+                  .meetingId(meetingId.toString())
+                  .subscriptions(
                       List.of(
-                          MemberDto.create().userId(user1Id), MemberDto.create().userId(user2Id))));
+                          Subscription.create().userId(user1Id.toString()),
+                          Subscription.create().userId(user2Id.toString()))));
 
       spiedMeetingService.startMeeting(currentUser, meetingId);
 
@@ -352,7 +433,7 @@ class MeetingServiceImplTest {
               .id(meetingId.toString())
               .active(false);
       when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
-      when(roomService.getRoomById(roomId, currentUser)).thenThrow(new ForbiddenException());
+      when(roomAccess.loadForMember(roomId, currentUser)).thenThrow(new ForbiddenException());
 
       assertThrows(
           ForbiddenException.class, () -> meetingService.startMeeting(currentUser, meetingId));
@@ -360,7 +441,7 @@ class MeetingServiceImplTest {
       verify(meetingRepository, times(1)).getById(meetingId.toString());
       verifyNoMoreInteractions(meetingRepository);
       verifyNoInteractions(
-          videoServerService, participantService, eventDispatcher, messageDispatcher);
+          videoServerService, participantRepository, eventDispatcher, chatMessageService);
     }
 
     @Test
@@ -381,7 +462,8 @@ class MeetingServiceImplTest {
 
       verify(meetingRepository, times(1)).getById(meeting1Id.toString());
       verifyNoMoreInteractions(meetingRepository);
-      verifyNoInteractions(membersService, videoServerService, eventDispatcher, roomService);
+      verifyNoInteractions(
+          membersService, videoServerService, eventDispatcher, roomAccess, roomRepository);
     }
   }
 
@@ -416,24 +498,24 @@ class MeetingServiceImplTest {
           Room.create()
               .id(roomId.toString())
               .meetingId(meetingId.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .subscriptions(
                   List.of(
                       Subscription.create().userId(user1Id.toString()).owner(true),
                       Subscription.create().userId(user2Id.toString())));
-      when(roomService.getRoom(roomId)).thenReturn(Optional.ofNullable(room));
+      when(roomRepository.getById(roomId.toString())).thenReturn(Optional.ofNullable(room));
       meetingService.stopMeeting(currentUser, meetingId);
       verify(meetingRepository, times(1)).getById(meetingId.toString());
       verify(meetingRepository, times(1)).update(updatedMeeting);
-      verify(participantService, times(1)).clear(meetingId);
+      verify(participantRepository, times(1)).clear(meetingId.toString());
       verify(videoServerService, times(0)).startMeeting(meetingId.toString());
       verify(videoServerService, times(1)).stopMeeting(meetingId.toString());
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString()),
-              MeetingStopped.create().meetingId(meetingId));
+              MeetingStopped.create().meetingId(meetingId).endedBy(user1Id));
       verifyNoMoreInteractions(
-          participantService, videoServerService, membersService, meetingRepository);
+          participantRepository, videoServerService, membersService, meetingRepository);
     }
 
     @Test
@@ -463,27 +545,27 @@ class MeetingServiceImplTest {
           Room.create()
               .id(roomId.toString())
               .meetingId(meetingId.toString())
-              .type(RoomTypeDto.TEMPORARY)
+              .type(RoomType.TEMPORARY)
               .subscriptions(
                   List.of(
                       Subscription.create().userId(user1Id.toString()).owner(true),
                       Subscription.create().userId(user2Id.toString()),
                       Subscription.create().userId(user3Id.toString()).external(true)));
-      when(roomService.getRoom(roomId)).thenReturn(Optional.ofNullable(room));
+      when(roomRepository.getById(roomId.toString())).thenReturn(Optional.ofNullable(room));
       meetingService.stopMeeting(currentUser, meetingId);
       verify(meetingRepository, times(1)).getById(meetingId.toString());
       verify(meetingRepository, times(1)).update(updatedMeeting);
-      verify(participantService, times(1)).clear(meetingId);
+      verify(participantRepository, times(1)).clear(meetingId.toString());
       verify(videoServerService, times(0)).startMeeting(meetingId.toString());
       verify(videoServerService, times(1)).stopMeeting(meetingId.toString());
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
-              MeetingStopped.create().meetingId(meetingId));
+              MeetingStopped.create().meetingId(meetingId).endedBy(user1Id));
       verify(membersService, times(1)).deleteRoomMember(user2Id.toString(), room);
       verify(membersService, times(1)).deleteRoomMember(user3Id.toString(), room);
       verifyNoMoreInteractions(
-          participantService, videoServerService, membersService, meetingRepository);
+          participantRepository, videoServerService, membersService, meetingRepository);
     }
 
     @Test
@@ -514,24 +596,33 @@ class MeetingServiceImplTest {
           Room.create()
               .id(roomId.toString())
               .meetingId(meetingId.toString())
-              .type(RoomTypeDto.ONE_TO_ONE)
+              .type(RoomType.ONE_TO_ONE)
               .subscriptions(
                   List.of(
                       Subscription.create().userId(user1Id.toString()),
                       Subscription.create().userId(user2Id.toString())));
-      when(roomService.getRoom(roomId)).thenReturn(Optional.of(room));
+      when(roomRepository.getById(roomId.toString())).thenReturn(Optional.of(room));
+      OffsetDateTime endedAt = startedAt.plusSeconds(1800);
+      when(chatMessageService.insertSystemEvent(any(SystemEvent.class)))
+          .thenAnswer(i -> i.<SystemEvent>getArgument(0).createdAt(endedAt));
 
       meetingService.stopMeeting(currentUser, meetingId);
 
       verify(meetingRepository, times(1)).update(updatedMeeting);
       verify(videoServerService, times(1)).stopMeeting(meetingId.toString());
+      org.mockito.ArgumentCaptor<SystemEvent> inserted =
+          org.mockito.ArgumentCaptor.forClass(SystemEvent.class);
+      verify(chatMessageService).insertSystemEvent(inserted.capture());
+      assertEquals("MEETING_ENDED", inserted.getValue().getType());
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString()),
-              MeetingStopped.create().meetingId(meetingId));
-      verify(messageDispatcher, times(1))
-          .sendMeetingEnded(roomId.toString(), user1Id.toString(), startedAt, 1800L);
-      verifyNoMoreInteractions(messageDispatcher);
+              MeetingStopped.create()
+                  .meetingId(meetingId)
+                  .endedBy(user1Id)
+                  .systemEventId(inserted.getValue().getId())
+                  .systemEventCreatedAt(endedAt)
+                  .durationSec(1800L));
     }
 
     @Test
@@ -553,22 +644,22 @@ class MeetingServiceImplTest {
           Room.create()
               .id(roomId.toString())
               .meetingId(meetingId.toString())
-              .type(RoomTypeDto.ONE_TO_ONE)
+              .type(RoomType.ONE_TO_ONE)
               .subscriptions(
                   List.of(
                       Subscription.create().userId(user1Id.toString()),
                       Subscription.create().userId(user2Id.toString())));
-      when(roomService.getRoom(roomId)).thenReturn(Optional.of(room));
+      when(roomRepository.getById(roomId.toString())).thenReturn(Optional.of(room));
 
-      MeetingDto meetingDto = meetingService.stopMeeting(currentUser, meetingId);
+      Meeting meetingDto = meetingService.stopMeeting(currentUser, meetingId);
 
-      assertEquals(meetingId, meetingDto.getId());
+      assertEquals(meetingId.toString(), meetingDto.getId());
       verify(videoServerService, times(1)).stopMeeting(meetingId.toString());
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString()),
-              MeetingStopped.create().meetingId(meetingId));
-      verifyNoInteractions(messageDispatcher);
+              MeetingStopped.create().meetingId(meetingId).endedBy(user1Id));
+      verify(chatMessageService, never()).insertSystemEvent(any(SystemEvent.class));
     }
 
     @Test
@@ -590,7 +681,12 @@ class MeetingServiceImplTest {
       verify(meetingRepository, times(1)).getById(meeting1Id.toString());
       verifyNoMoreInteractions(meetingRepository);
       verifyNoInteractions(
-          membersService, participantService, videoServerService, eventDispatcher, roomService);
+          membersService,
+          participantRepository,
+          videoServerService,
+          eventDispatcher,
+          roomAccess,
+          roomRepository);
     }
   }
 
@@ -603,74 +699,75 @@ class MeetingServiceImplTest {
     void listMeeting_testOk() {
       UserPrincipal currentUser = UserPrincipal.create(user1Id);
       List<UUID> roomsIds = List.of(room1Id, room2Id, room3Id);
-      when(roomService.getRoomsIds(currentUser)).thenReturn(roomsIds);
+      when(roomRepository.getIdsByUserId(currentUser.getId()))
+          .thenReturn(roomsIds.stream().map(UUID::toString).toList());
       when(meetingRepository.getByRoomsIds(
               List.of(room1Id.toString(), room2Id.toString(), room3Id.toString())))
           .thenReturn(List.of(meeting1, meeting2));
 
-      List<MeetingDto> meetings = meetingService.getMeetings(currentUser);
+      List<Meeting> meetings = meetingService.getMeetings(currentUser);
 
       assertNotNull(meetings);
       assertEquals(2, meetings.size());
-      MeetingDto meeting1Dto = meetings.get(0);
-      assertEquals(meeting1Id, meeting1Dto.getId());
-      assertEquals(room1Id, meeting1Dto.getRoomId());
+      Meeting meeting1Dto = meetings.get(0);
+      assertEquals(meeting1Id.toString(), meeting1Dto.getId());
+      assertEquals(room1Id.toString(), meeting1Dto.getRoomId());
       assertNotNull(meeting1Dto.getParticipants());
       assertEquals(3, meeting1Dto.getParticipants().size());
       assertEquals(
           1,
           meeting1Dto.getParticipants().stream()
-              .filter(p -> user1Id.equals(p.getUserId()))
+              .filter(p -> user1Id.toString().equals(p.getUserId()))
               .count());
       assertEquals(
           1,
           meeting1Dto.getParticipants().stream()
-              .filter(p -> user2Id.equals(p.getUserId()))
+              .filter(p -> user2Id.toString().equals(p.getUserId()))
               .count());
       assertEquals(
           1,
           meeting1Dto.getParticipants().stream()
-              .filter(p -> user3Id.equals(p.getUserId()))
+              .filter(p -> user3Id.toString().equals(p.getUserId()))
               .count());
-      Optional<ParticipantDto> participant1 =
+      Optional<Participant> participant1 =
           meeting1Dto.getParticipants().stream()
-              .filter(p -> user1Id.equals(p.getUserId()))
+              .filter(p -> user1Id.toString().equals(p.getUserId()))
               .findAny();
       assertTrue(participant1.isPresent());
-      assertEquals(user1Id, participant1.get().getUserId());
+      assertEquals(user1Id.toString(), participant1.get().getUserId());
       assertEquals(session1User1Id.toString(), participant1.get().getQueueId());
-      assertTrue(participant1.get().isVideoStreamEnabled());
-      assertTrue(participant1.get().isAudioStreamEnabled());
+      assertTrue(participant1.get().hasVideoStreamOn());
+      assertTrue(participant1.get().hasAudioStreamOn());
 
-      MeetingDto meeting2Dto = meetings.get(1);
-      assertEquals(meeting2Id, meeting2Dto.getId());
-      assertEquals(room2Id, meeting2Dto.getRoomId());
+      Meeting meeting2Dto = meetings.get(1);
+      assertEquals(meeting2Id.toString(), meeting2Dto.getId());
+      assertEquals(room2Id.toString(), meeting2Dto.getRoomId());
       assertNotNull(meeting2Dto.getParticipants());
       assertEquals(2, meeting2Dto.getParticipants().size());
       assertEquals(
           1,
           meeting2Dto.getParticipants().stream()
-              .filter(p -> user1Id.equals(p.getUserId()))
+              .filter(p -> user1Id.toString().equals(p.getUserId()))
               .count());
       assertEquals(
           1,
           meeting2Dto.getParticipants().stream()
-              .filter(p -> user3Id.equals(p.getUserId()))
+              .filter(p -> user3Id.toString().equals(p.getUserId()))
               .count());
       participant1 =
           meeting2Dto.getParticipants().stream()
-              .filter(p -> user1Id.equals(p.getUserId()))
+              .filter(p -> user1Id.toString().equals(p.getUserId()))
               .findAny();
       assertTrue(participant1.isPresent());
-      assertEquals(user1Id, participant1.get().getUserId());
+      assertEquals(user1Id.toString(), participant1.get().getUserId());
       assertEquals(session1User1Id.toString(), participant1.get().getQueueId());
-      assertTrue(participant1.get().isVideoStreamEnabled());
-      assertTrue(participant1.get().isAudioStreamEnabled());
+      assertTrue(participant1.get().hasVideoStreamOn());
+      assertTrue(participant1.get().hasAudioStreamOn());
 
-      verify(roomService, times(1)).getRoomsIds(currentUser);
+      verify(roomRepository, times(1)).getIdsByUserId(currentUser.getId());
       verify(meetingRepository, times(1))
           .getByRoomsIds(List.of(room1Id.toString(), room2Id.toString(), room3Id.toString()));
-      verifyNoMoreInteractions(roomService, meetingRepository);
+      verifyNoMoreInteractions(roomAccess, roomRepository, meetingRepository);
       verifyNoInteractions(membersService, videoServerService, eventDispatcher);
     }
 
@@ -678,20 +775,21 @@ class MeetingServiceImplTest {
     @DisplayName("If rooms, which user is member of, hasn't any meetings, it returns an empty list")
     void listMeeting_testUserRoomsHasNoMeetings() {
       UserPrincipal currentUser = UserPrincipal.create(user1Id);
-      when(roomService.getRoomsIds(currentUser)).thenReturn(List.of(room1Id, room2Id, room3Id));
+      when(roomRepository.getIdsByUserId(currentUser.getId()))
+          .thenReturn(List.of(room1Id.toString(), room2Id.toString(), room3Id.toString()));
       when(meetingRepository.getByRoomsIds(
               List.of(room1Id.toString(), room2Id.toString(), room3Id.toString())))
           .thenReturn(List.of());
 
-      List<MeetingDto> meetings = meetingService.getMeetings(currentUser);
+      List<Meeting> meetings = meetingService.getMeetings(currentUser);
 
       assertNotNull(meetings);
       assertEquals(0, meetings.size());
 
-      verify(roomService, times(1)).getRoomsIds(currentUser);
+      verify(roomRepository, times(1)).getIdsByUserId(currentUser.getId());
       verify(meetingRepository, times(1))
           .getByRoomsIds(List.of(room1Id.toString(), room2Id.toString(), room3Id.toString()));
-      verifyNoMoreInteractions(roomService, meetingRepository);
+      verifyNoMoreInteractions(roomAccess, roomRepository, meetingRepository);
       verifyNoInteractions(membersService, videoServerService, eventDispatcher);
     }
 
@@ -700,16 +798,16 @@ class MeetingServiceImplTest {
     void listMeeting_testUserHasNotRooms() {
       UserPrincipal currentUser = UserPrincipal.create(user1Id);
 
-      when(roomService.getRoomsIds(currentUser)).thenReturn(List.of());
+      when(roomRepository.getIdsByUserId(currentUser.getId())).thenReturn(List.of());
       when(meetingRepository.getByRoomsIds(List.of())).thenReturn(List.of());
 
-      List<MeetingDto> meetings = meetingService.getMeetings(currentUser);
+      List<Meeting> meetings = meetingService.getMeetings(currentUser);
 
       assertNotNull(meetings);
       assertEquals(0, meetings.size());
-      verify(roomService, times(1)).getRoomsIds(currentUser);
+      verify(roomRepository, times(1)).getIdsByUserId(currentUser.getId());
       verify(meetingRepository, times(1)).getByRoomsIds(List.of());
-      verifyNoMoreInteractions(roomService, meetingRepository);
+      verifyNoMoreInteractions(roomAccess, roomRepository, meetingRepository);
       verifyNoInteractions(membersService, videoServerService, eventDispatcher);
     }
   }
@@ -725,37 +823,42 @@ class MeetingServiceImplTest {
       when(membersService.getSubscription(user1Id, room1Id))
           .thenReturn(Optional.of(Subscription.create()));
 
-      MeetingDto meetingDto =
-          meetingService.getMeetingById(meeting1Id, UserPrincipal.create(user1Id));
+      Meeting meetingDto = meetingService.getMeetingById(meeting1Id, UserPrincipal.create(user1Id));
 
       assertNotNull(meetingDto);
-      assertEquals(meeting1Id, meetingDto.getId());
-      assertEquals(room1Id, meetingDto.getRoomId());
+      assertEquals(meeting1Id.toString(), meetingDto.getId());
+      assertEquals(room1Id.toString(), meetingDto.getRoomId());
       assertNotNull(meetingDto.getParticipants());
       assertEquals(3, meetingDto.getParticipants().size());
       assertEquals(
           1,
-          meetingDto.getParticipants().stream().filter(p -> user1Id.equals(p.getUserId())).count());
-      assertEquals(
-          1,
-          meetingDto.getParticipants().stream().filter(p -> user2Id.equals(p.getUserId())).count());
-      assertEquals(
-          1,
-          meetingDto.getParticipants().stream().filter(p -> user3Id.equals(p.getUserId())).count());
-      Optional<ParticipantDto> participant1 =
           meetingDto.getParticipants().stream()
-              .filter(p -> user1Id.equals(p.getUserId()))
+              .filter(p -> user1Id.toString().equals(p.getUserId()))
+              .count());
+      assertEquals(
+          1,
+          meetingDto.getParticipants().stream()
+              .filter(p -> user2Id.toString().equals(p.getUserId()))
+              .count());
+      assertEquals(
+          1,
+          meetingDto.getParticipants().stream()
+              .filter(p -> user3Id.toString().equals(p.getUserId()))
+              .count());
+      Optional<Participant> participant1 =
+          meetingDto.getParticipants().stream()
+              .filter(p -> user1Id.toString().equals(p.getUserId()))
               .findAny();
       assertTrue(participant1.isPresent());
-      assertEquals(user1Id, participant1.get().getUserId());
+      assertEquals(user1Id.toString(), participant1.get().getUserId());
       assertEquals(session1User1Id.toString(), participant1.get().getQueueId());
-      assertTrue(participant1.get().isVideoStreamEnabled());
-      assertTrue(participant1.get().isAudioStreamEnabled());
+      assertTrue(participant1.get().hasVideoStreamOn());
+      assertTrue(participant1.get().hasAudioStreamOn());
 
       verify(meetingRepository, times(1)).getById(meeting1Id.toString());
       verify(membersService, times(1)).getSubscription(user1Id, room1Id);
       verifyNoMoreInteractions(meetingRepository, membersService);
-      verifyNoInteractions(roomService, videoServerService, eventDispatcher);
+      verifyNoInteractions(roomAccess, roomRepository, videoServerService, eventDispatcher);
     }
 
     @Test
@@ -781,7 +884,7 @@ class MeetingServiceImplTest {
       verify(meetingRepository, times(1)).getById(meeting1Id.toString());
       verify(membersService, times(1)).getSubscription(user1Id, room1Id);
       verifyNoMoreInteractions(meetingRepository, membersService);
-      verifyNoInteractions(roomService, videoServerService, eventDispatcher);
+      verifyNoInteractions(roomAccess, roomRepository, videoServerService, eventDispatcher);
     }
 
     @Test
@@ -802,7 +905,8 @@ class MeetingServiceImplTest {
 
       verify(meetingRepository, times(1)).getById(meeting1Id.toString());
       verifyNoMoreInteractions(meetingRepository);
-      verifyNoInteractions(roomService, membersService, videoServerService, eventDispatcher);
+      verifyNoInteractions(
+          roomAccess, roomRepository, membersService, videoServerService, eventDispatcher);
     }
   }
 
@@ -848,7 +952,8 @@ class MeetingServiceImplTest {
 
       verify(meetingRepository, times(1)).getById(meeting1Id.toString());
       verifyNoMoreInteractions(meetingRepository);
-      verifyNoInteractions(membersService, roomService, videoServerService, eventDispatcher);
+      verifyNoInteractions(
+          membersService, roomAccess, roomRepository, videoServerService, eventDispatcher);
     }
 
     @Test
@@ -869,7 +974,8 @@ class MeetingServiceImplTest {
 
       verify(meetingRepository, times(1)).getById(meeting1Id.toString());
       verifyNoMoreInteractions(meetingRepository);
-      verifyNoInteractions(membersService, roomService, videoServerService, eventDispatcher);
+      verifyNoInteractions(
+          membersService, roomAccess, roomRepository, videoServerService, eventDispatcher);
     }
   }
 
@@ -880,49 +986,50 @@ class MeetingServiceImplTest {
     @Test
     @DisplayName("Returns the meeting of the required with all participants")
     void getMeetingByRoomId_testOk() {
-      when(roomService.getRoomAndValidateUser(room1Id, UserPrincipal.create(user1Id), false))
-          .thenReturn(room1);
       when(meetingRepository.getByRoomId(room1Id.toString())).thenReturn(Optional.of(meeting1));
 
-      MeetingDto meetingDto =
+      Meeting meetingDto =
           meetingService.getMeetingByRoomId(room1Id, UserPrincipal.create(user1Id));
 
       assertNotNull(meetingDto);
-      assertEquals(meeting1Id, meetingDto.getId());
-      assertEquals(room1Id, meetingDto.getRoomId());
+      assertEquals(meeting1Id.toString(), meetingDto.getId());
+      assertEquals(room1Id.toString(), meetingDto.getRoomId());
       assertNotNull(meetingDto.getParticipants());
       assertEquals(3, meetingDto.getParticipants().size());
       assertEquals(
           1,
-          meetingDto.getParticipants().stream().filter(p -> user1Id.equals(p.getUserId())).count());
-      assertEquals(
-          1,
-          meetingDto.getParticipants().stream().filter(p -> user2Id.equals(p.getUserId())).count());
-      assertEquals(
-          1,
-          meetingDto.getParticipants().stream().filter(p -> user3Id.equals(p.getUserId())).count());
-      Optional<ParticipantDto> participant1 =
           meetingDto.getParticipants().stream()
-              .filter(p -> user1Id.equals(p.getUserId()))
+              .filter(p -> user1Id.toString().equals(p.getUserId()))
+              .count());
+      assertEquals(
+          1,
+          meetingDto.getParticipants().stream()
+              .filter(p -> user2Id.toString().equals(p.getUserId()))
+              .count());
+      assertEquals(
+          1,
+          meetingDto.getParticipants().stream()
+              .filter(p -> user3Id.toString().equals(p.getUserId()))
+              .count());
+      Optional<Participant> participant1 =
+          meetingDto.getParticipants().stream()
+              .filter(p -> user1Id.toString().equals(p.getUserId()))
               .findAny();
       assertTrue(participant1.isPresent());
-      assertEquals(user1Id, participant1.get().getUserId());
+      assertEquals(user1Id.toString(), participant1.get().getUserId());
       assertEquals(session1User1Id.toString(), participant1.get().getQueueId());
-      assertTrue(participant1.get().isVideoStreamEnabled());
-      assertTrue(participant1.get().isAudioStreamEnabled());
+      assertTrue(participant1.get().hasVideoStreamOn());
+      assertTrue(participant1.get().hasAudioStreamOn());
 
-      verify(roomService, times(1))
-          .getRoomAndValidateUser(room1Id, UserPrincipal.create(user1Id), false);
+      verify(roomAccess, times(1)).requireMember(room1Id, UserPrincipal.create(user1Id));
       verify(meetingRepository, times(1)).getByRoomId(room1Id.toString());
-      verifyNoMoreInteractions(meetingRepository, roomService);
+      verifyNoMoreInteractions(meetingRepository, roomAccess);
       verifyNoInteractions(membersService, videoServerService, eventDispatcher);
     }
 
     @Test
     @DisplayName("If the room meeting doesn't exists, it throws a 'not found' exception")
     void getMeetingByRoomId_testMeetingNotExists() {
-      when(roomService.getRoomAndValidateUser(room1Id, UserPrincipal.create(user1Id), false))
-          .thenReturn(room1);
       when(meetingRepository.getByRoomId(room1Id.toString())).thenReturn(Optional.empty());
 
       ChatsHttpException exception =
@@ -936,10 +1043,9 @@ class MeetingServiceImplTest {
           String.format("Not Found - Meeting of the room with id '%s' doesn't exist", room1Id),
           exception.getMessage());
 
-      verify(roomService, times(1))
-          .getRoomAndValidateUser(room1Id, UserPrincipal.create(user1Id), false);
+      verify(roomAccess, times(1)).requireMember(room1Id, UserPrincipal.create(user1Id));
       verify(meetingRepository, times(1)).getByRoomId(room1Id.toString());
-      verifyNoMoreInteractions(roomService, meetingRepository);
+      verifyNoMoreInteractions(roomAccess, meetingRepository);
       verifyNoInteractions(membersService, videoServerService, eventDispatcher);
     }
   }
@@ -952,21 +1058,20 @@ class MeetingServiceImplTest {
     @DisplayName("Deletes the requested meeting")
     void deleteMeetingById_testOk() {
       when(meetingRepository.getById(meeting1Id.toString())).thenReturn(Optional.of(meeting1));
-      when(roomService.getRoomAndValidateUser(room1Id, UserPrincipal.create(user1Id), false))
-          .thenReturn(room1);
+      when(roomAccess.loadForMember(room1Id, UserPrincipal.create(user1Id))).thenReturn(room1);
 
       meetingService.deleteMeetingById(meeting1Id, UserPrincipal.create(user1Id));
 
       verify(meetingRepository, times(1)).getById(meeting1Id.toString());
       verify(meetingRepository, times(1)).delete(meeting1);
-      verify(roomService, times(1))
-          .getRoomAndValidateUser(room1Id, UserPrincipal.create(user1Id), false);
+      verify(roomAccess, times(1)).loadForMember(room1Id, UserPrincipal.create(user1Id));
       verify(videoServerService, times(1)).stopMeeting(meeting1Id.toString());
       verify(eventDispatcher, times(1))
           .sendToUserExchange(
               List.of(user1Id.toString(), user2Id.toString(), user3Id.toString()),
               MeetingDeleted.create().meetingId(meeting1Id));
-      verifyNoMoreInteractions(meetingRepository, roomService, videoServerService, eventDispatcher);
+      verifyNoMoreInteractions(
+          meetingRepository, roomAccess, roomRepository, videoServerService, eventDispatcher);
       verifyNoInteractions(membersService);
     }
 
@@ -988,7 +1093,8 @@ class MeetingServiceImplTest {
 
       verify(meetingRepository, times(1)).getById(meeting1Id.toString());
       verifyNoMoreInteractions(meetingRepository);
-      verifyNoInteractions(roomService, membersService, videoServerService, eventDispatcher);
+      verifyNoInteractions(
+          roomAccess, roomRepository, membersService, videoServerService, eventDispatcher);
     }
 
     @Test
@@ -1014,7 +1120,7 @@ class MeetingServiceImplTest {
       verify(meetingRepository, times(1)).getById(meeting1Id.toString());
       verify(membersService, times(1)).getSubscription(user1Id, room1Id);
       verifyNoMoreInteractions(meetingRepository, membersService);
-      verifyNoInteractions(roomService, videoServerService, eventDispatcher);
+      verifyNoInteractions(roomAccess, roomRepository, videoServerService, eventDispatcher);
     }
 
     @Test
@@ -1035,7 +1141,378 @@ class MeetingServiceImplTest {
 
       verify(meetingRepository, times(1)).getById(meeting1Id.toString());
       verifyNoMoreInteractions(meetingRepository);
-      verifyNoInteractions(roomService, membersService, videoServerService, eventDispatcher);
+      verifyNoInteractions(
+          roomAccess, roomRepository, membersService, videoServerService, eventDispatcher);
+    }
+  }
+
+  @Nested
+  @DisplayName("System event actor tests")
+  class SystemEventActorTests {
+
+    private final OffsetDateTime persistedAt = OffsetDateTime.parse("2026-10-23T09:00:00.123456Z");
+
+    @BeforeEach
+    void insertSetsCreatedAt() {
+      when(chatMessageService.insertSystemEvent(any(SystemEvent.class)))
+          .thenAnswer(i -> i.<SystemEvent>getArgument(0).createdAt(persistedAt));
+    }
+
+    private <T extends com.zextras.carbonio.async.model.DomainEvent> T dispatched(Class<T> type) {
+      org.mockito.ArgumentCaptor<T> captor = org.mockito.ArgumentCaptor.forClass(type);
+      verify(eventDispatcher).sendToUserExchange(anyList(), captor.capture());
+      return captor.getValue();
+    }
+
+    private Map<String, Object> readContent(SystemEvent event) {
+      try {
+        return new com.fasterxml.jackson.databind.ObjectMapper()
+            .readValue(
+                event.getContent(),
+                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+      } catch (Exception e) {
+        throw new IllegalStateException(e);
+      }
+    }
+
+    private SystemEvent capturedEvent() {
+      org.mockito.ArgumentCaptor<SystemEvent> captor =
+          org.mockito.ArgumentCaptor.forClass(SystemEvent.class);
+      verify(chatMessageService).insertSystemEvent(captor.capture());
+      return captor.getValue();
+    }
+
+    @Test
+    @DisplayName("MEETING_STARTED actor is the user who started the meeting")
+    void startedActor() {
+      UserPrincipal currentUser = UserPrincipal.create(user1Id).name("bob");
+      UUID meetingId = UUID.randomUUID();
+      UUID roomId = UUID.randomUUID();
+      Meeting meeting =
+          Meeting.create()
+              .roomId(roomId.toString())
+              .name("test")
+              .meetingType(MeetingType.PERMANENT)
+              .id(meetingId.toString())
+              .active(false);
+      when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
+      when(meetingRepository.markStarted(any(Meeting.class))).thenAnswer(i -> i.getArgument(0));
+      when(roomAccess.loadForMember(roomId, currentUser))
+          .thenReturn(
+              Room.create()
+                  .id(roomId.toString())
+                  .type(RoomType.ONE_TO_ONE)
+                  .meetingId(meetingId.toString())
+                  .subscriptions(
+                      List.of(
+                          Subscription.create().userId(user1Id.toString()),
+                          Subscription.create().userId(user2Id.toString()))));
+
+      meetingService.startMeeting(currentUser, meetingId);
+
+      SystemEvent event = capturedEvent();
+      assertEquals("MEETING_STARTED", event.getType());
+      assertEquals(user1Id.toString(), event.getActorId());
+      assertEquals(roomId.toString(), event.getRoomId());
+      MeetingStarted started = dispatched(MeetingStarted.class);
+      assertEquals(event.getId(), started.getSystemEventId());
+      assertEquals(persistedAt, started.getSystemEventCreatedAt());
+      assertEquals(event.getActorId(), started.getStarterUser().toString());
+    }
+
+    @Test
+    @DisplayName("MEETING_ENDED actor is the user who stopped the meeting")
+    void endedActor() {
+      UserPrincipal currentUser = UserPrincipal.create(user2Id);
+      UUID meetingId = UUID.randomUUID();
+      UUID roomId = UUID.randomUUID();
+      Meeting meeting =
+          Meeting.create()
+              .roomId(roomId.toString())
+              .name("test")
+              .meetingType(MeetingType.PERMANENT)
+              .id(meetingId.toString())
+              .startedAt(OffsetDateTime.parse("2026-10-23T08:57:55Z"))
+              .active(true);
+      when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
+      when(meetingRepository.update(any(Meeting.class))).thenAnswer(i -> i.getArgument(0));
+      Room room =
+          Room.create()
+              .id(roomId.toString())
+              .meetingId(meetingId.toString())
+              .type(RoomType.ONE_TO_ONE)
+              .subscriptions(
+                  List.of(
+                      Subscription.create().userId(user1Id.toString()).owner(true),
+                      Subscription.create().userId(user2Id.toString())));
+      when(roomRepository.getById(roomId.toString())).thenReturn(Optional.of(room));
+
+      meetingService.stopMeeting(currentUser, meetingId);
+
+      SystemEvent event = capturedEvent();
+      assertEquals("MEETING_ENDED", event.getType());
+      assertEquals(user2Id.toString(), event.getActorId());
+      verify(chatMessageService).updateSystemEvent(event);
+      Map<String, Object> content = readContent(event);
+      assertEquals(125, ((Number) content.get("durationSec")).longValue());
+      assertEquals(
+          OffsetDateTime.parse("2026-10-23T08:57:55Z").toInstant().toEpochMilli(),
+          ((Number) content.get("startedAt")).longValue());
+      assertEquals(user2Id.toString(), content.get("endedBy"));
+      assertEquals(meetingId.toString(), content.get("meetingId"));
+      MeetingStopped stopped = dispatched(MeetingStopped.class);
+      assertEquals(event.getId(), stopped.getSystemEventId());
+      assertEquals(persistedAt, stopped.getSystemEventCreatedAt());
+      assertEquals(((Number) content.get("durationSec")).longValue(), stopped.getDurationSec());
+      assertEquals(event.getActorId(), stopped.getEndedBy().toString());
+    }
+
+    @Test
+    @DisplayName("MEETING_DECLINED actor is the user who declined the meeting")
+    void declinedActor() {
+      UUID roomId = UUID.randomUUID();
+      UUID meetingId = UUID.randomUUID();
+      Meeting meeting =
+          Meeting.create()
+              .id(meetingId.toString())
+              .roomId(roomId.toString())
+              .name("test")
+              .meetingType(MeetingType.PERMANENT)
+              .active(true);
+      meeting.participants(
+          List.of(
+              ParticipantBuilder.create(meeting, user1Id.toString())
+                  .queueId(session1User1Id)
+                  .build(),
+              ParticipantBuilder.create(meeting, user3Id.toString())
+                  .queueId(session1User3Id)
+                  .build()));
+      Room room =
+          Room.create()
+              .id(roomId.toString())
+              .type(RoomType.ONE_TO_ONE)
+              .meetingId(meetingId.toString());
+      UserPrincipal decliner = UserPrincipal.create(user2Id).name("alice");
+      when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
+      when(roomAccess.loadForMember(roomId, decliner)).thenReturn(room);
+
+      meetingService.declineMeeting(meetingId, decliner);
+
+      SystemEvent event = capturedEvent();
+      assertEquals("MEETING_DECLINED", event.getType());
+      assertEquals(user2Id.toString(), event.getActorId());
+      MeetingDeclined declined = dispatched(MeetingDeclined.class);
+      assertEquals(event.getId(), declined.getSystemEventId());
+      assertEquals(persistedAt, declined.getSystemEventCreatedAt());
+      assertEquals(event.getActorId(), declined.getUserId().toString());
+    }
+
+    @Test
+    @DisplayName("Group meeting events carry the author but no system event id")
+    void groupMeetingEventsOmitSystemEventId() {
+      UserPrincipal currentUser = UserPrincipal.create(user1Id);
+      UUID meetingId = UUID.randomUUID();
+      UUID roomId = UUID.randomUUID();
+      Meeting meeting =
+          Meeting.create()
+              .roomId(roomId.toString())
+              .name("test")
+              .meetingType(MeetingType.PERMANENT)
+              .id(meetingId.toString())
+              .startedAt(OffsetDateTime.parse("2022-01-01T10:00:00Z"))
+              .active(false);
+      when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
+      when(meetingRepository.markStarted(any(Meeting.class))).thenAnswer(i -> i.getArgument(0));
+      when(meetingRepository.update(any(Meeting.class))).thenAnswer(i -> i.getArgument(0));
+      when(roomAccess.loadForMember(roomId, currentUser))
+          .thenReturn(
+              Room.create()
+                  .id(roomId.toString())
+                  .type(RoomType.GROUP)
+                  .meetingId(meetingId.toString())
+                  .subscriptions(
+                      List.of(
+                          Subscription.create().userId(user1Id.toString()),
+                          Subscription.create().userId(user2Id.toString()))));
+      Room room =
+          Room.create()
+              .id(roomId.toString())
+              .meetingId(meetingId.toString())
+              .type(RoomType.GROUP)
+              .subscriptions(
+                  List.of(
+                      Subscription.create().userId(user1Id.toString()).owner(true),
+                      Subscription.create().userId(user2Id.toString())));
+      when(roomRepository.getById(roomId.toString())).thenReturn(Optional.of(room));
+
+      meetingService.startMeeting(currentUser, meetingId);
+      meetingService.stopMeeting(currentUser, meetingId);
+
+      verify(chatMessageService, never()).insertSystemEvent(any(SystemEvent.class));
+      org.mockito.ArgumentCaptor<com.zextras.carbonio.async.model.DomainEvent> events =
+          org.mockito.ArgumentCaptor.forClass(com.zextras.carbonio.async.model.DomainEvent.class);
+      verify(eventDispatcher, times(2)).sendToUserExchange(anyList(), events.capture());
+      MeetingStarted started = (MeetingStarted) events.getAllValues().get(0);
+      MeetingStopped stopped = (MeetingStopped) events.getAllValues().get(1);
+      assertNull(started.getSystemEventId());
+      assertNull(started.getSystemEventCreatedAt());
+      assertEquals(user1Id, started.getStarterUser());
+      assertNull(stopped.getSystemEventId());
+      assertNull(stopped.getSystemEventCreatedAt());
+      assertEquals(user1Id, stopped.getEndedBy());
+    }
+
+    @Test
+    @DisplayName("Group decline carries no system event id")
+    void groupDeclineOmitsSystemEventId() {
+      UUID roomId = UUID.randomUUID();
+      UUID meetingId = UUID.randomUUID();
+      Meeting meeting =
+          Meeting.create()
+              .id(meetingId.toString())
+              .roomId(roomId.toString())
+              .name("test")
+              .meetingType(MeetingType.PERMANENT)
+              .active(true);
+      meeting.participants(
+          List.of(
+              ParticipantBuilder.create(meeting, user1Id.toString())
+                  .queueId(session1User1Id)
+                  .build()));
+      Room room =
+          Room.create().id(roomId.toString()).type(RoomType.GROUP).meetingId(meetingId.toString());
+      UserPrincipal decliner = UserPrincipal.create(user2Id).name("alice");
+      when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
+      when(roomAccess.loadForMember(roomId, decliner)).thenReturn(room);
+
+      meetingService.declineMeeting(meetingId, decliner);
+
+      verify(chatMessageService, never()).insertSystemEvent(any(SystemEvent.class));
+      MeetingDeclined declined = dispatched(MeetingDeclined.class);
+      assertNull(declined.getSystemEventId());
+      assertNull(declined.getSystemEventCreatedAt());
+      assertEquals(user2Id, declined.getUserId());
+    }
+  }
+
+  @Nested
+  @DisplayName("Decline meeting audience tests")
+  class DeclineMeetingAudienceTests {
+
+    private Meeting meetingWith(UUID meetingId, UUID roomId, List<UUID> participantIds) {
+      Meeting meeting =
+          Meeting.create()
+              .id(meetingId.toString())
+              .roomId(roomId.toString())
+              .name("test")
+              .meetingType(MeetingType.PERMANENT)
+              .active(true);
+      meeting.participants(
+          participantIds.stream()
+              .map(
+                  id ->
+                      ParticipantBuilder.create(meeting, id.toString())
+                          .queueId(UUID.randomUUID())
+                          .build())
+              .toList());
+      return meeting;
+    }
+
+    @Test
+    @DisplayName("MeetingDeclined reaches the participants and the decliner")
+    void declineReachesParticipantsAndDecliner() {
+      UUID roomId = UUID.randomUUID();
+      UUID meetingId = UUID.randomUUID();
+      Meeting meeting = meetingWith(meetingId, roomId, List.of(user1Id, user3Id));
+      Room room =
+          Room.create().id(roomId.toString()).type(RoomType.GROUP).meetingId(meetingId.toString());
+      UserPrincipal decliner = UserPrincipal.create(user2Id).name("alice");
+      when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
+      when(roomAccess.loadForMember(roomId, decliner)).thenReturn(room);
+
+      meetingService.declineMeeting(meetingId, decliner);
+
+      verify(eventDispatcher, times(1))
+          .sendToUserExchange(
+              eq(List.of(user1Id.toString(), user3Id.toString(), user2Id.toString())),
+              any(MeetingDeclined.class));
+    }
+
+    @Test
+    @DisplayName("A decliner who is already a participant receives MeetingDeclined once")
+    void declineByParticipantIsNotDuplicated() {
+      UUID roomId = UUID.randomUUID();
+      UUID meetingId = UUID.randomUUID();
+      Meeting meeting = meetingWith(meetingId, roomId, List.of(user1Id, user2Id));
+      Room room =
+          Room.create().id(roomId.toString()).type(RoomType.GROUP).meetingId(meetingId.toString());
+      UserPrincipal decliner = UserPrincipal.create(user2Id).name("alice");
+      when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
+      when(roomAccess.loadForMember(roomId, decliner)).thenReturn(room);
+
+      meetingService.declineMeeting(meetingId, decliner);
+
+      verify(eventDispatcher, times(1))
+          .sendToUserExchange(
+              eq(List.of(user1Id.toString(), user2Id.toString())), any(MeetingDeclined.class));
+    }
+
+    @Test
+    @DisplayName("In a one-to-one room MeetingDeclined also reaches the room members")
+    void declineInOneToOneReachesRoomMembers() {
+      UUID roomId = UUID.randomUUID();
+      UUID meetingId = UUID.randomUUID();
+      Meeting meeting = meetingWith(meetingId, roomId, List.of());
+      Room room =
+          Room.create()
+              .id(roomId.toString())
+              .type(RoomType.ONE_TO_ONE)
+              .meetingId(meetingId.toString());
+      room.subscriptions(
+          List.of(
+              Subscription.create(room, user1Id.toString()),
+              Subscription.create(room, user2Id.toString())));
+      UserPrincipal decliner = UserPrincipal.create(user2Id).name("alice");
+      when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
+      when(roomAccess.loadForMember(roomId, decliner)).thenReturn(room);
+
+      meetingService.declineMeeting(meetingId, decliner);
+
+      verify(eventDispatcher, times(1))
+          .sendToUserExchange(
+              eq(List.of(user1Id.toString(), user2Id.toString())), any(MeetingDeclined.class));
+    }
+
+    @Test
+    @DisplayName("In a one-to-one room each recipient of MeetingDeclined receives it once")
+    void declineInOneToOneDoesNotDuplicateRecipients() {
+      UUID roomId = UUID.randomUUID();
+      UUID meetingId = UUID.randomUUID();
+      Meeting meeting = meetingWith(meetingId, roomId, List.of(user1Id));
+      Room room =
+          Room.create()
+              .id(roomId.toString())
+              .type(RoomType.ONE_TO_ONE)
+              .meetingId(meetingId.toString());
+      room.subscriptions(
+          List.of(
+              Subscription.create(room, user1Id.toString()),
+              Subscription.create(room, user2Id.toString())));
+      UserPrincipal decliner = UserPrincipal.create(user2Id).name("alice");
+      when(meetingRepository.getById(meetingId.toString())).thenReturn(Optional.of(meeting));
+      when(roomAccess.loadForMember(roomId, decliner)).thenReturn(room);
+      when(meetingRepository.update(any(Meeting.class))).thenAnswer(i -> i.getArgument(0));
+
+      meetingService.declineMeeting(meetingId, decliner);
+
+      verify(eventDispatcher, times(1))
+          .sendToUserExchange(
+              eq(List.of(user1Id.toString(), user2Id.toString())), any(MeetingDeclined.class));
+      org.mockito.ArgumentCaptor<MeetingStopped> stopped =
+          org.mockito.ArgumentCaptor.forClass(MeetingStopped.class);
+      verify(eventDispatcher, times(1)).sendToUserExchange(anyList(), stopped.capture());
+      assertNull(stopped.getValue().getSystemEventId());
+      assertNull(stopped.getValue().getDurationSec());
     }
   }
 }

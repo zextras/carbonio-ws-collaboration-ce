@@ -8,6 +8,9 @@ import com.google.inject.AbstractModule;
 import com.google.inject.Provides;
 import com.google.inject.Singleton;
 import com.zextras.carbonio.chats.core.config.AppConfig;
+import com.zextras.carbonio.chats.core.infrastructure.instance.ConsulWsInstanceRegistry;
+import com.zextras.carbonio.chats.core.infrastructure.instance.WsInstanceRegistry;
+import com.zextras.carbonio.chats.it.tools.UserEventQueues;
 import com.zextras.carbonio.chats.it.utils.IntegrationTestUtils;
 import com.zextras.carbonio.chats.it.utils.MeetingTestUtils;
 import com.zextras.carbonio.chats.it.web.api.versioning.DummyVersionedApi;
@@ -22,6 +25,8 @@ public class TestModule extends AbstractModule {
     bind(IntegrationTestUtils.class);
     bind(MeetingTestUtils.class);
     bind(DummyVersionedApi.class);
+    bind(UserEventQueues.class);
+    bind(WsInstanceRegistry.class).to(ConsulWsInstanceRegistry.class);
   }
 
   @Provides

@@ -13,14 +13,12 @@ import com.zextras.carbonio.async.model.EventType;
 import com.zextras.carbonio.async.model.MessageBrokerDisconnected;
 import com.zextras.carbonio.async.model.MessageBrokerRestored;
 import com.zextras.carbonio.chats.core.exception.VideoServerException;
+import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
-import com.zextras.carbonio.chats.core.web.socket.EventWebSocketSessions;
 import jakarta.websocket.Session;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -123,6 +121,11 @@ public class VideoServerMonitor {
     brokerConnected = true;
   }
 
+  // clients reload on Restored; while media is refused here they get it when it comes back
+  public synchronized void onEventsLost() {
+    if (available) send(availabilityEvent(), sessions::broadcast);
+  }
+
   public synchronized void checkAvailability() {
     if (!available) {
       throw new VideoServerException("Video server events are not reaching this instance");
@@ -181,12 +184,9 @@ public class VideoServerMonitor {
   }
 
   private DomainEvent availabilityEvent() {
-    OffsetDateTime now = OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
     return available
-        ? MessageBrokerRestored.create().type(EventType.MESSAGE_BROKER_RESTORED).sentDate(now)
-        : MessageBrokerDisconnected.create()
-            .type(EventType.MESSAGE_BROKER_DISCONNECTED)
-            .sentDate(now);
+        ? MessageBrokerRestored.create().type(EventType.MESSAGE_BROKER_RESTORED)
+        : MessageBrokerDisconnected.create().type(EventType.MESSAGE_BROKER_DISCONNECTED);
   }
 
   private void send(DomainEvent event, Consumer<String> recipients) {

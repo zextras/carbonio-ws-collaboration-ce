@@ -11,13 +11,17 @@ import com.zextras.carbonio.chats.core.config.ConfigName;
 import com.zextras.carbonio.chats.core.config.ServerConfiguration;
 import com.zextras.carbonio.chats.core.exception.InternalErrorException;
 import com.zextras.carbonio.chats.core.infrastructure.authentication.AuthenticationService;
+import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerEventListener;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
+import com.zextras.carbonio.chats.core.migration.MigrationKeepAlive;
+import com.zextras.carbonio.chats.core.service.impl.MessageSendDedupPurgeService;
 import com.zextras.carbonio.chats.core.service.impl.StaleParticipantCleanupJob;
+import com.zextras.carbonio.chats.core.service.presence.WsPresenceBootCleaner;
+import com.zextras.carbonio.chats.core.service.presence.WsPresenceJanitorService;
 import com.zextras.carbonio.chats.core.web.security.EventsWebSocketAuthenticationFilter;
 import com.zextras.carbonio.chats.core.web.socket.EventListener;
 import com.zextras.carbonio.chats.core.web.socket.EventsWebSocketEndpointConfigurator;
 import com.zextras.carbonio.chats.core.web.socket.EventsWebSocketManager;
-import com.zextras.carbonio.chats.core.web.socket.VideoServerEventListener;
 import com.zextras.carbonio.chats.openapi.versioning.VersionProvider;
 import com.zextras.carbonio.systemd.SystemdNotify;
 import dev.resteasy.guice.GuiceResteasyBootstrapServletContextListener;
@@ -47,6 +51,9 @@ public class Boot {
   private final EventsWebSocketManager eventsWebSocketManager;
   private final EventListener eventListener;
   private final VideoServerEventListener videoServerEventListener;
+  private final WsPresenceBootCleaner wsPresenceBootCleaner;
+  private final WsPresenceJanitorService wsPresenceJanitorService;
+  private final MessageSendDedupPurgeService messageSendDedupPurgeService;
   private final StaleParticipantCleanupJob staleParticipantCleanupJob;
   private final AppConfig appConfig;
 
@@ -60,6 +67,9 @@ public class Boot {
       EventsWebSocketManager eventsWebSocketManager,
       EventListener eventListener,
       VideoServerEventListener videoServerEventListener,
+      WsPresenceBootCleaner wsPresenceBootCleaner,
+      WsPresenceJanitorService wsPresenceJanitorService,
+      MessageSendDedupPurgeService messageSendDedupPurgeService,
       StaleParticipantCleanupJob staleParticipantCleanupJob,
       AppConfig appConfig) {
     this.serverConfiguration = serverConfiguration;
@@ -70,6 +80,9 @@ public class Boot {
     this.eventsWebSocketManager = eventsWebSocketManager;
     this.eventListener = eventListener;
     this.videoServerEventListener = videoServerEventListener;
+    this.wsPresenceBootCleaner = wsPresenceBootCleaner;
+    this.wsPresenceJanitorService = wsPresenceJanitorService;
+    this.messageSendDedupPurgeService = messageSendDedupPurgeService;
     this.staleParticipantCleanupJob = staleParticipantCleanupJob;
     this.appConfig = appConfig;
   }
@@ -78,7 +91,19 @@ public class Boot {
     ChatsLogger.info("Application latest version: " + VersionProvider.getVersion());
     ChatsLogger.info("Supported versions: " + VersionProvider.getSupportedVersions());
 
-    flyway.migrate();
+    try {
+      MigrationKeepAlive.migrate(flyway, hikariDataSource);
+    } catch (Throwable t) {
+      // Non-daemon RabbitMQ threads would keep the JVM alive: exit so systemd restarts it.
+      ChatsLogger.error("Database migration failed, exiting", t);
+      System.exit(1);
+    }
+
+    try {
+      wsPresenceBootCleaner.runOnce();
+    } catch (Exception e) {
+      ChatsLogger.warn("Boot cleanup failed: " + e.getMessage());
+    }
 
     Server server = new Server(createThreadPool());
     ServerConnector connector = new ServerConnector(server);
@@ -106,7 +131,8 @@ public class Boot {
           servletContext
               .addFilter(
                   "eventsWebSocketAuthenticationFilter",
-                  EventsWebSocketAuthenticationFilter.create(authenticationService))
+                  EventsWebSocketAuthenticationFilter.create(
+                      authenticationService, supportedVersions))
               .addMappingForUrlPatterns(
                   EnumSet.of(DispatcherType.REQUEST),
                   false /* It's applied before other filters */,
@@ -118,6 +144,8 @@ public class Boot {
 
     eventListener.start();
     videoServerEventListener.start();
+    wsPresenceJanitorService.start();
+    messageSendDedupPurgeService.start();
 
     server.start();
     staleParticipantCleanupJob.start();

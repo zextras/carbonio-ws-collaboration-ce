@@ -43,11 +43,6 @@ services {
             local_bind_port    = 20003
           },
           {
-            destination_name   = "carbonio-message-dispatcher-http"
-            local_bind_address = "127.78.0.4"
-            local_bind_port    = 20004
-          },
-          {
             destination_name   = "carbonio-message-broker"
             local_bind_address = "127.78.0.4"
             local_bind_port    = 20005
@@ -65,6 +60,13 @@ services {
         ]
       }
     }
+  }
+
+  {{- $localIp := env "LOCAL_IP" }}
+  {{- $service_id_path := printf "carbonio-ws-collaboration/meta/%s/service_id" $localIp }}
+  {{- $service_id := (key $service_id_path) }}
+  meta = {
+    service_id = "{{ $service_id }}"
   }
 
   name = "carbonio-ws-collaboration"

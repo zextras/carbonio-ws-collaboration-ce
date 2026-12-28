@@ -8,9 +8,13 @@ public class ChatsConstant {
 
   public static final String LOGGER_CONFIG_PATH = "/etc/carbonio/ws-collaboration/logback.xml";
 
-  public static final String IS_UNICODE_FORMAT_REGEX = "[\\\\[uU][a-fA-F0-9]{4}]*";
+  public static final String IS_UNICODE_FORMAT_REGEX = "(\\\\u[0-9a-fA-F]{4})+";
 
   public static final String API_VERSION_HEADER = "X-WSC-API-VERSION";
+
+  public static final int MAX_MESSAGE_TEXT_LENGTH = 8192;
+
+  public static final int MAX_TEMP_ID_LENGTH = 64;
 
   public static class CONFIGURATIONS_DEFAULT_VALUES {
 

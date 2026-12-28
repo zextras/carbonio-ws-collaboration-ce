@@ -4,9 +4,6 @@
 
 package com.zextras.carbonio.chats.core.config.module;
 
-import static com.zextras.carbonio.chats.core.config.module.CoreModule.URL_PATTERN;
-
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.inject.AbstractModule;
 import com.google.inject.Provides;
 import com.google.inject.Singleton;
@@ -19,22 +16,15 @@ import com.rabbitmq.client.TopologyRecoveryException;
 import com.rabbitmq.client.impl.DefaultExceptionHandler;
 import com.zextras.carbonio.chats.core.config.AppConfig;
 import com.zextras.carbonio.chats.core.config.ConfigName;
-import com.zextras.carbonio.chats.core.config.MessageDispatcherCredentials;
 import com.zextras.carbonio.chats.core.exception.EventDispatcherException;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.event.impl.EventDispatcherRabbitMq;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcher;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcherClient;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.MessageDispatcherHttpClient;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.impl.MessageDispatcherMongooseImpl;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.core.web.socket.EventListener;
-import com.zextras.carbonio.chats.core.web.utility.HttpClient;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
-import java.util.Base64;
 import java.util.concurrent.TimeoutException;
 
 public class MessagingModule extends AbstractModule {
@@ -43,39 +33,7 @@ public class MessagingModule extends AbstractModule {
   protected void configure() {
     bind(EventDispatcher.class).to(EventDispatcherRabbitMq.class);
     bind(EventListener.class);
-    bind(MessageDispatcher.class).to(MessageDispatcherMongooseImpl.class);
     bind(VideoServerMonitor.class);
-  }
-
-  @Singleton
-  @Provides
-  private MessageDispatcherCredentials getMessageDispatcherCredentials(AppConfig appConfig) {
-    return new MessageDispatcherCredentials(
-        appConfig.get(String.class, ConfigName.MESSAGE_DISPATCHER_DATABASE_HOST).orElseThrow(),
-        appConfig.get(Integer.class, ConfigName.MESSAGE_DISPATCHER_DATABASE_PORT).orElseThrow(),
-        appConfig.get(String.class, ConfigName.MESSAGE_DISPATCHER_DATABASE_NAME).orElse(null),
-        appConfig.get(String.class, ConfigName.MESSAGE_DISPATCHER_DATABASE_USERNAME).orElse(null),
-        appConfig.get(String.class, ConfigName.MESSAGE_DISPATCHER_DATABASE_PASSWORD).orElse(null));
-  }
-
-  @Singleton
-  @Provides
-  private MessageDispatcherClient getMessageDispatcherClient(
-      AppConfig appConfig, HttpClient httpClient, ObjectMapper objectMapper) {
-    String mongooseimUrl =
-        String.format(
-            URL_PATTERN,
-            appConfig.get(String.class, ConfigName.XMPP_SERVER_HOST).orElseThrow(),
-            appConfig.get(String.class, ConfigName.XMPP_SERVER_HTTP_PORT).orElseThrow());
-    String authToken =
-        Base64.getEncoder()
-            .encodeToString(
-                String.join(
-                        ":",
-                        appConfig.get(String.class, ConfigName.XMPP_SERVER_USERNAME).orElseThrow(),
-                        appConfig.get(String.class, ConfigName.XMPP_SERVER_PASSWORD).orElseThrow())
-                    .getBytes());
-    return new MessageDispatcherHttpClient(httpClient, mongooseimUrl, authToken, objectMapper);
   }
 
   @Singleton

@@ -7,6 +7,7 @@ package com.zextras.carbonio.chats.core.infrastructure.preview.impl;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -21,6 +22,7 @@ import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
 import com.zextras.carbonio.chats.core.data.model.FileResponse;
 import com.zextras.carbonio.chats.core.data.type.FileMetadataType;
+import com.zextras.carbonio.chats.core.data.type.RoomType;
 import com.zextras.carbonio.chats.core.exception.ForbiddenException;
 import com.zextras.carbonio.chats.core.exception.PreviewException;
 import com.zextras.carbonio.chats.core.exception.VideoPreviewFailedException;
@@ -29,12 +31,12 @@ import com.zextras.carbonio.chats.core.exception.VideoPreviewTooLargeException;
 import com.zextras.carbonio.chats.core.exception.VideoPreviewUnsupportedException;
 import com.zextras.carbonio.chats.core.infrastructure.preview.PreviewService;
 import com.zextras.carbonio.chats.core.repository.FileMetadataRepository;
-import com.zextras.carbonio.chats.core.service.RoomService;
+import com.zextras.carbonio.chats.core.service.RoomAccess;
+import com.zextras.carbonio.chats.core.service.impl.AttachmentAccessValidator;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
 import com.zextras.carbonio.chats.model.ImageQualityEnumDto;
 import com.zextras.carbonio.chats.model.ImageShapeEnumDto;
 import com.zextras.carbonio.chats.model.ImageTypeEnumDto;
-import com.zextras.carbonio.chats.model.RoomTypeDto;
 import com.zextras.carbonio.preview.sdk.PreviewClient;
 import com.zextras.carbonio.preview.sdk.PreviewResponse;
 import com.zextras.carbonio.preview.sdk.Query;
@@ -52,7 +54,7 @@ import org.mockito.ArgumentCaptor;
 @UnitTest
 class PreviewServiceImplTest {
 
-  private final RoomService roomService;
+  private final RoomAccess roomAccess;
   private final FileMetadataRepository fileMetadataRepository;
   private final PreviewClient previewClient;
   private final AppConfig appConfig;
@@ -62,7 +64,6 @@ class PreviewServiceImplTest {
   private static UUID user2Id;
 
   public PreviewServiceImplTest() {
-    this.roomService = mock(RoomService.class);
     this.fileMetadataRepository = mock(FileMetadataRepository.class);
     this.previewClient = mock(PreviewClient.class);
     this.appConfig = mock(AppConfig.class);
@@ -70,8 +71,13 @@ class PreviewServiceImplTest {
     // that don't care about it. Individual tests override as needed.
     when(this.appConfig.get(Long.class, ConfigName.MAX_VIDEO_SIZE_PREVIEW_IN_MB))
         .thenReturn(Optional.of(100_000L));
+    this.roomAccess = mock(RoomAccess.class);
     this.previewService =
-        new PreviewServiceImpl(roomService, fileMetadataRepository, previewClient, appConfig);
+        new PreviewServiceImpl(
+            new AttachmentAccessValidator(roomAccess),
+            fileMetadataRepository,
+            previewClient,
+            appConfig);
   }
 
   @BeforeAll
@@ -81,7 +87,7 @@ class PreviewServiceImplTest {
     room1 = Room.create();
     room1
         .id(UUID.randomUUID().toString())
-        .type(RoomTypeDto.GROUP)
+        .type(RoomType.GROUP)
         .name("room1")
         .description("Room one")
         .subscriptions(
@@ -106,8 +112,6 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenReturn(room1);
     PreviewResponse mockPreviewResponse =
         new PreviewResponse(new ByteArrayInputStream("image".getBytes()), 5L, "image/jpeg");
     ArgumentCaptor<Query> parametersCapture = ArgumentCaptor.forClass(Query.class);
@@ -152,8 +156,6 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenReturn(room1);
     PreviewResponse mockPreviewResponse =
         new PreviewResponse(new ByteArrayInputStream("image".getBytes()), 5L, "image/jpeg");
     ArgumentCaptor<Query> parametersCapture = ArgumentCaptor.forClass(Query.class);
@@ -198,8 +200,6 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenReturn(room1);
     PreviewResponse mockPreviewResponse =
         new PreviewResponse(new ByteArrayInputStream("pdf".getBytes()), 3L, "application/pdf");
     ArgumentCaptor<Query> parametersCapture = ArgumentCaptor.forClass(Query.class);
@@ -235,8 +235,6 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenReturn(room1);
     PreviewResponse mockPreviewResponse =
         new PreviewResponse(new ByteArrayInputStream("pdf".getBytes()), 3L, "application/pdf");
     ArgumentCaptor<Query> parametersCapture = ArgumentCaptor.forClass(Query.class);
@@ -282,8 +280,6 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenReturn(room1);
     PreviewResponse mockPreviewResponse =
         new PreviewResponse(new ByteArrayInputStream("frame".getBytes()), 5L, "image/jpeg");
     ArgumentCaptor<Query> parametersCapture = ArgumentCaptor.forClass(Query.class);
@@ -327,8 +323,6 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenReturn(room1);
     when(previewClient.getPreviewOfVideo(any(Query.class)))
         .thenThrow(new com.zextras.carbonio.preview.sdk.PreviewException(202, "Accepted"));
 
@@ -361,8 +355,6 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenReturn(room1);
     when(previewClient.getPreviewOfVideo(any(Query.class)))
         .thenThrow(
             new com.zextras.carbonio.preview.sdk.PreviewException(415, "Unsupported Media Type"));
@@ -396,8 +388,6 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenReturn(room1);
     when(previewClient.getPreviewOfVideo(any(Query.class)))
         .thenThrow(
             new com.zextras.carbonio.preview.sdk.PreviewException(422, "Unprocessable Content"));
@@ -431,8 +421,6 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenReturn(room1);
     when(previewClient.getPreviewOfVideo(any(Query.class)))
         .thenThrow(new com.zextras.carbonio.preview.sdk.PreviewException(424, "Failed Dependency"));
 
@@ -465,8 +453,6 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenReturn(room1);
     PreviewResponse mockPreviewResponse =
         new PreviewResponse(new ByteArrayInputStream("frame".getBytes()), 5L, "image/jpeg");
     ArgumentCaptor<Query> parametersCapture = ArgumentCaptor.forClass(Query.class);
@@ -510,8 +496,6 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenReturn(room1);
     when(appConfig.get(Long.class, ConfigName.MAX_VIDEO_SIZE_PREVIEW_IN_MB))
         .thenReturn(Optional.of(0L));
 
@@ -544,8 +528,9 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenThrow(new ForbiddenException());
+    doThrow(new ForbiddenException())
+        .when(roomAccess)
+        .requireMember(UUID.fromString(room1.getId()), currentUser);
 
     assertThrows(
         ForbiddenException.class,
@@ -575,8 +560,6 @@ class PreviewServiceImplTest {
             .build();
     when(fileMetadataRepository.getById(fileId.toString()))
         .thenReturn(Optional.of(expectedMetadata));
-    when(roomService.getRoomAndValidateUser(UUID.fromString(room1.getId()), currentUser, false))
-        .thenReturn(room1);
     when(previewClient.getPreviewOfImage(any(Query.class)))
         .thenThrow(new com.zextras.carbonio.preview.sdk.PreviewException(500, "server error"));
     assertThrows(

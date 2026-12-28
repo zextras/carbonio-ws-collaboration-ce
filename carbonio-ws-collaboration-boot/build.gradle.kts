@@ -10,7 +10,6 @@ plugins {
 val mainClassName = "com.zextras.carbonio.chats.boot.Chats"
 
 dependencies {
-    implementation(libs.systemdNotify)
     implementation(project(":carbonio-ws-collaboration-core")) {
         exclude(group = "jakarta.ws.rs", module = "jsr311-api")
     }
@@ -24,6 +23,7 @@ dependencies {
     implementation(libs.resteasy.servletInitializer)
     implementation(libs.slf4j.api)
     implementation(libs.logback.classic)
+    testImplementation(libs.junit.jupiter.api)
 }
 
 tasks.compileJava {

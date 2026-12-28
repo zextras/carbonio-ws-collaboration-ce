@@ -5,32 +5,13 @@
 openapi: 3.0.3
 info:
   title: Events Data Models
-  version: 1.6.16
+  version: 2.0.0
   description: |
     Data models for room and meeting events.
     This specification contains only the schemas for code generation purposes.
-  x-supported-versions:
-    [
-      "1.6.16",
-      "1.6.15",
-      "1.6.14",
-      "1.6.13",
-      "1.6.12",
-      "1.6.11",
-      "1.6.10",
-      "1.6.9",
-      "1.6.8",
-      "1.6.7",
-      "1.6.6",
-      "1.6.5",
-      "1.6.4",
-      "1.6.3",
-      "1.6.2",
-      "1.6.1",
-      "1.6.0",
-    ]
+  x-supported-versions: [ "2.0.0" ]
 
-paths: { }
+paths: {}
 
 components:
   schemas:
@@ -40,7 +21,8 @@ components:
       enum:
         # Room Events
         - RoomCreated
-        - RoomUpdated
+        - RoomNameChanged
+        - RoomDescriptionChanged
         - RoomDeleted
         - RoomOwnerPromoted
         - RoomOwnerDemoted
@@ -63,7 +45,6 @@ components:
         - MeetingSdpAnswered
         - MeetingStarted
         - MeetingStopped
-        - MeetingDeclined
         - MeetingParticipantTalking
         - MeetingParticipantClashed
         - MeetingWaitingParticipantJoined
@@ -75,6 +56,7 @@ components:
         - MeetingRecordingStopped
         - MeetingParticipantHandRaised
         - MeetingParticipantHandRaisedList
+        - MeetingDeclined
         - MeetingParticipantUplinkStatusChanged
         # Websocket connection Events
         - WebsocketConnected
@@ -86,7 +68,7 @@ components:
 
     MediaType:
       type: string
-      enum: [ AUDIO, VIDEO, SCREEN ]
+      enum: [AUDIO, VIDEO, SCREEN]
 
     MeetingParticipantLeftReason:
       type: string
@@ -99,7 +81,8 @@ components:
         propertyName: type
         mapping:
           roomCreated: "#/components/schemas/RoomCreated"
-          roomUpdated: "#/components/schemas/RoomUpdated"
+          roomNameChanged: "#/components/schemas/RoomNameChanged"
+          roomDescriptionChanged: "#/components/schemas/RoomDescriptionChanged"
           roomDeleted: "#/components/schemas/RoomDeleted"
           roomOwnerPromoted: "#/components/schemas/RoomOwnerPromoted"
           roomOwnerDemoted: "#/components/schemas/RoomOwnerDemoted"
@@ -114,7 +97,6 @@ components:
           meetingDeleted: "#/components/schemas/MeetingDeleted"
           meetingParticipantJoined: "#/components/schemas/MeetingParticipantJoined"
           meetingParticipantLeft: "#/components/schemas/MeetingParticipantLeft"
-          meetingDeclined: "#/components/schemas/meetingDeclined"
           meetingAudioStreamChanged: "#/components/schemas/MeetingAudioStreamChanged"
           meetingAudioAnswered: "#/components/schemas/MeetingAudioAnswered"
           meetingMediaStreamChanged: "#/components/schemas/MeetingMediaStreamChanged"
@@ -133,6 +115,7 @@ components:
           meetingRecordingStopped: "#/components/schemas/MeetingRecordingStopped"
           meetingParticipantHandRaised: "#/components/schemas/MeetingParticipantHandRaised"
           meetingParticipantHandRaisedList: "#/components/schemas/MeetingParticipantHandRaisedList"
+          meetingDeclined: "#/components/schemas/MeetingDeclined"
           meetingParticipantUplinkStatusChanged: "#/components/schemas/MeetingParticipantUplinkStatusChanged"
           websocketConnected: "#/components/schemas/WebsocketConnected"
           messageBrokerDisconnected: "#/components/schemas/MessageBrokerDisconnected"
@@ -143,14 +126,8 @@ components:
       properties:
         type:
           $ref: "#/components/schemas/EventType"
-        sentDate:
-          type: string
-          format: date-time
-          description: Timestamp when the event was sent (ISO 8601 format with offset)
-          example: "2025-07-09T10:30:00.000Z"
       required:
         - type
-        - sentDate
 
     # Room Events
     RoomCreated:
@@ -165,7 +142,7 @@ components:
           required:
             - roomId
 
-    RoomUpdated:
+    RoomNameChanged:
       allOf:
         - $ref: "#/components/schemas/DomainEvent"
         - type: object
@@ -175,12 +152,51 @@ components:
               format: uuid
             name:
               type: string
-            description:
+              description: The new room name
+            updatedBy:
               type: string
+              format: uuid
+            systemEventId:
+              type: string
+              description: "id of the ROOM_NAME_CHANGED system event (timeline item) written by this change"
+            systemEventCreatedAt:
+              type: string
+              format: date-time
+              description: "createdAt of the systemEventId system event: the timeline item's createdAt and the itemCreatedAt a read marker on it gets"
           required:
             - roomId
             - name
+            - updatedBy
+            - systemEventId
+            - systemEventCreatedAt
+
+    RoomDescriptionChanged:
+      allOf:
+        - $ref: "#/components/schemas/DomainEvent"
+        - type: object
+          properties:
+            roomId:
+              type: string
+              format: uuid
+            description:
+              type: string
+              description: The new room description, empty when it was cleared
+            updatedBy:
+              type: string
+              format: uuid
+            systemEventId:
+              type: string
+              description: "id of the ROOM_DESCRIPTION_CHANGED system event (timeline item) written by this change"
+            systemEventCreatedAt:
+              type: string
+              format: date-time
+              description: "createdAt of the systemEventId system event: the timeline item's createdAt and the itemCreatedAt a read marker on it gets"
+          required:
+            - roomId
             - description
+            - updatedBy
+            - systemEventId
+            - systemEventCreatedAt
 
     RoomDeleted:
       allOf:
@@ -234,9 +250,22 @@ components:
             updatedAt:
               type: string
               format: date-time
+            updatedBy:
+              type: string
+              format: uuid
+            systemEventId:
+              type: string
+              description: "id of the system event (timeline item) created by this action, if any"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            systemEventCreatedAt:
+              type: string
+              format: date-time
+              description: "createdAt of the systemEventId system event: the timeline item's createdAt and the itemCreatedAt a read marker on it gets; present exactly when systemEventId is"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
           required:
             - roomId
             - updatedAt
+            - updatedBy
 
     RoomPictureDeleted:
       allOf:
@@ -246,8 +275,21 @@ components:
             roomId:
               type: string
               format: uuid
+            deletedBy:
+              type: string
+              format: uuid
+            systemEventId:
+              type: string
+              description: "id of the system event (timeline item) created by this action, if any"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            systemEventCreatedAt:
+              type: string
+              format: date-time
+              description: "createdAt of the systemEventId system event: the timeline item's createdAt and the itemCreatedAt a read marker on it gets; present exactly when systemEventId is"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
           required:
             - roomId
+            - deletedBy
 
     RoomMemberAdded:
       allOf:
@@ -262,10 +304,23 @@ components:
               format: uuid
             isOwner:
               type: boolean
+            addedBy:
+              type: string
+              format: uuid
+            systemEventId:
+              type: string
+              description: "id of the system event (timeline item) created by this action, if any"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            systemEventCreatedAt:
+              type: string
+              format: date-time
+              description: "createdAt of the systemEventId system event: the timeline item's createdAt and the itemCreatedAt a read marker on it gets; present exactly when systemEventId is"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
           required:
             - roomId
             - userId
             - isOwner
+            - addedBy
 
     RoomMemberRemoved:
       allOf:
@@ -278,6 +333,20 @@ components:
             userId:
               type: string
               format: uuid
+            removedBy:
+              type: string
+              format: uuid
+              description: "user who removed the member (the member itself on leave; the first room owner when the removal is automatic, i.e. temporary room clean-up)"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            systemEventId:
+              type: string
+              description: "id of the system event (timeline item) created by this action, if any"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            systemEventCreatedAt:
+              type: string
+              format: date-time
+              description: "createdAt of the systemEventId system event: the timeline item's createdAt and the itemCreatedAt a read marker on it gets; present exactly when systemEventId is"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
           required:
             - roomId
             - userId
@@ -315,6 +384,20 @@ components:
             clearedAt:
               type: string
               format: date-time
+            clearedBy:
+              type: string
+              format: uuid
+              description: "user who cleared the history for everyone; present only for TEMPORARY rooms, absent for the per-user clear"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            systemEventId:
+              type: string
+              description: "id of the ROOM_HISTORY_CLEARED system event (timeline item) created by this action; present only for TEMPORARY rooms"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            systemEventCreatedAt:
+              type: string
+              format: date-time
+              description: "createdAt of the systemEventId system event: the timeline item's createdAt and the itemCreatedAt a read marker on it gets; present exactly when systemEventId is"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
           required:
             - roomId
             - clearedAt
@@ -331,9 +414,14 @@ components:
             roomId:
               type: string
               format: uuid
+            createdAt:
+              type: string
+              format: date-time
+              description: "the meeting's createdAt, the same value REST returns"
           required:
             - meetingId
             - roomId
+            - createdAt
 
     MeetingDeleted:
       allOf:
@@ -359,9 +447,14 @@ components:
               type: string
               format: uuid
               description: UUID of the user who joined
+            joinedAt:
+              type: string
+              format: date-time
+              description: "the participant's joinedAt, the same value REST returns; published after the participant is stored"
           required:
             - meetingId
             - userId
+            - joinedAt
 
     MeetingParticipantLeft:
       allOf:
@@ -380,21 +473,6 @@ components:
             - meetingId
             - userId
             - reason
-
-    meetingDeclined:
-      allOf:
-        - $ref: "#/components/schemas/DomainEvent"
-        - type: object
-          properties:
-            meetingId:
-              type: string
-              format: uuid
-            userId:
-              type: string
-              format: uuid
-          required:
-            - meetingId
-            - userId
 
     MeetingAudioStreamChanged:
       allOf:
@@ -516,6 +594,15 @@ components:
             startedAt:
               type: string
               format: date-time
+            systemEventId:
+              type: string
+              description: "id of the system event (timeline item) created by this action, if any"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            systemEventCreatedAt:
+              type: string
+              format: date-time
+              description: "createdAt of the systemEventId system event: the timeline item's createdAt and the itemCreatedAt a read marker on it gets; present exactly when systemEventId is"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
           required:
             - meetingId
             - starterUser
@@ -529,8 +616,26 @@ components:
             meetingId:
               type: string
               format: uuid
+            endedBy:
+              type: string
+              format: uuid
+            systemEventId:
+              type: string
+              description: "id of the system event (timeline item) created by this action, if any"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            systemEventCreatedAt:
+              type: string
+              format: date-time
+              description: "createdAt of the systemEventId system event: the timeline item's createdAt and the itemCreatedAt a read marker on it gets; present exactly when systemEventId is"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            durationSec:
+              type: integer
+              format: int64
+              description: "durationSec of the MEETING_ENDED system event (whole seconds between the meeting's startedAt and the line's createdAt); present exactly when systemEventId is"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
           required:
             - meetingId
+            - endedBy
 
     MeetingParticipantTalking:
       allOf:
@@ -663,9 +768,14 @@ components:
             userId:
               type: string
               format: uuid
+            startedAt:
+              type: string
+              format: date-time
+              description: "the recording's startedAt, the same value REST returns as the meeting's recStartedAt"
           required:
             - meetingId
             - userId
+            - startedAt
 
     MeetingRecordingStopped:
       allOf:
@@ -725,6 +835,32 @@ components:
           required:
             - meetingId
             - participants
+
+    MeetingDeclined:
+      allOf:
+        - $ref: '#/components/schemas/DomainEvent'
+        - type: object
+          properties:
+            meetingId:
+              type: string
+              format: uuid
+            userId:
+              type: string
+              format: uuid
+            systemEventId:
+              type: string
+              description: "id of the system event (timeline item) created by this action, if any"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            systemEventCreatedAt:
+              type: string
+              format: date-time
+              description: "createdAt of the systemEventId system event: the timeline item's createdAt and the itemCreatedAt a read marker on it gets; present exactly when systemEventId is"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+          required:
+            - meetingId
+            - userId
+
+    # Websocket Events
 
     MeetingParticipantUplinkStatusChanged:
       allOf:
@@ -797,3 +933,311 @@ components:
       allOf:
         - $ref: "#/components/schemas/DomainEvent"
         - type: object
+
+    # Chat WsEvent hierarchy (separate from DomainEvent — serialized server→client)
+    WsEvent:
+      discriminator:
+        propertyName: type
+        mapping:
+          MessageReceived: "#/components/schemas/MessageReceived"
+          MessageForwarded: "#/components/schemas/MessageForwarded"
+          MessageEdited: "#/components/schemas/MessageEdited"
+          MessageDeleted: "#/components/schemas/MessageDeleted"
+          MessagePinned: "#/components/schemas/MessagePinned"
+          MessageUnpinned: "#/components/schemas/MessageUnpinned"
+          ReactionChanged: "#/components/schemas/ReactionChanged"
+          ReadUpdated: "#/components/schemas/ReadUpdated"
+          PresenceChanged: "#/components/schemas/PresenceChanged"
+          Typing: "#/components/schemas/Typing"
+          Error: "#/components/schemas/WsError"
+          Pong: "#/components/schemas/WsPong"
+      type: object
+      properties:
+        type:
+          type: string
+      required:
+        - type
+
+    MessageReceived:
+      allOf:
+        - $ref: "#/components/schemas/WsEvent"
+        - type: object
+          properties:
+            type:
+              type: string
+              default: "MessageReceived"
+            message:
+              $ref: "#/components/schemas/TimelineMessage"
+            tempId:
+              type: string
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+          required:
+            - message
+
+    MessageForwarded:
+      allOf:
+        - $ref: "#/components/schemas/WsEvent"
+        - type: object
+          properties:
+            type:
+              type: string
+              default: "MessageForwarded"
+            message:
+              $ref: "#/components/schemas/TimelineMessage"
+          required:
+            - message
+
+    MessageEdited:
+      allOf:
+        - $ref: "#/components/schemas/WsEvent"
+        - type: object
+          properties:
+            type:
+              type: string
+              default: "MessageEdited"
+            messageId:
+              type: string
+            roomId:
+              type: string
+            text:
+              type: string
+            editedAt:
+              type: string
+              format: date-time
+          required:
+            - messageId
+            - roomId
+            - text
+            - editedAt
+
+    MessageDeleted:
+      allOf:
+        - $ref: "#/components/schemas/WsEvent"
+        - type: object
+          properties:
+            type:
+              type: string
+              default: "MessageDeleted"
+            messageId:
+              type: string
+            roomId:
+              type: string
+            deletedBy:
+              type: string
+            deletedAt:
+              type: string
+              format: date-time
+              description: "the message's deletedAt, the same value REST returns in deletedInfo"
+          required:
+            - messageId
+            - roomId
+            - deletedBy
+            - deletedAt
+
+    MessagePinned:
+      allOf:
+        - $ref: "#/components/schemas/WsEvent"
+        - type: object
+          properties:
+            type:
+              type: string
+              default: "MessagePinned"
+            messageId:
+              type: string
+            roomId:
+              type: string
+            pinnedBy:
+              type: string
+            timestamp:
+              type: string
+              format: date-time
+              description: "the pin time: the room pin's pinnedAt returned by REST, equal to systemEventCreatedAt"
+            message:
+              $ref: "#/components/schemas/TimelineMessage"
+              description: "the pinned message, same shape as a timeline message; a reply carries replyToId/repliedMessage"
+            systemEventId:
+              type: string
+              description: "id of the system event (timeline item) created by this action, if any"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            systemEventCreatedAt:
+              type: string
+              format: date-time
+              description: "createdAt of the systemEventId system event: the timeline item's createdAt and the itemCreatedAt a read marker on it gets; present exactly when systemEventId is"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+          required:
+            - messageId
+            - roomId
+            - pinnedBy
+            - timestamp
+            - message
+
+    MessageUnpinned:
+      allOf:
+        - $ref: "#/components/schemas/WsEvent"
+        - type: object
+          properties:
+            type:
+              type: string
+              default: "MessageUnpinned"
+            messageId:
+              type: string
+            roomId:
+              type: string
+            unpinnedBy:
+              type: string
+            timestamp:
+              type: string
+              format: date-time
+              description: "the unpin time, equal to systemEventCreatedAt of the MESSAGE_UNPINNED system event"
+            systemEventId:
+              type: string
+              description: "id of the system event (timeline item) created by this action, if any"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            systemEventCreatedAt:
+              type: string
+              format: date-time
+              description: "createdAt of the systemEventId system event: the timeline item's createdAt and the itemCreatedAt a read marker on it gets; present exactly when systemEventId is"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+          required:
+            - messageId
+            - roomId
+            - unpinnedBy
+            - timestamp
+
+    ReactionChanged:
+      allOf:
+        - $ref: "#/components/schemas/WsEvent"
+        - type: object
+          properties:
+            type:
+              type: string
+              default: "ReactionChanged"
+            messageId:
+              type: string
+            roomId:
+              type: string
+            userId:
+              type: string
+            reaction:
+              type: string
+              description: "the new emoji on added/updated, the removed emoji on removed"
+            operation:
+              type: string
+              enum: [added, updated, removed]
+              description: >
+                added: the user had no reaction; updated: the user replaced a different reaction
+                (previousReaction); removed: the user removed it. One event per write.
+            previousReaction:
+              type: string
+              description: "the replaced emoji, only on updated"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            updatedAt:
+              type: string
+              format: date-time
+              description: "the reaction's updatedAt, the same value REST returns; on added and updated"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+            deletedAt:
+              type: string
+              format: date-time
+              description: "database time of the removal, not stored; only on removed"
+              x-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+          required:
+            - messageId
+            - roomId
+            - userId
+            - reaction
+            - operation
+
+    ReadUpdated:
+      allOf:
+        - $ref: "#/components/schemas/WsEvent"
+        - type: object
+          description: "sent only when PUT /rooms/{roomId}/read moves the marker forward; a same or older item sends nothing"
+          properties:
+            type:
+              type: string
+              default: "ReadUpdated"
+            roomId:
+              type: string
+            userId:
+              type: string
+            itemCreatedAt:
+              type: string
+              format: date-time
+              description: creation time of the last timeline item read by the user
+          required:
+            - roomId
+            - userId
+            - itemCreatedAt
+
+    PresenceChanged:
+      allOf:
+        - $ref: "#/components/schemas/WsEvent"
+        - type: object
+          properties:
+            type:
+              type: string
+              default: "PresenceChanged"
+            userId:
+              type: string
+            online:
+              type: boolean
+            lastActivity:
+              type: string
+              format: date-time
+              description: |
+                Last time the user went offline, also on online events (same value as
+                POST /presence/batch). Absent only if the user has never been offline.
+          required:
+            - userId
+            - online
+
+    Typing:
+      allOf:
+        - $ref: "#/components/schemas/WsEvent"
+        - type: object
+          properties:
+            type:
+              type: string
+              default: "Typing"
+            roomId:
+              type: string
+            userId:
+              type: string
+            status:
+              type: string
+              enum: [started, stopped]
+              description: >
+                started while the user is typing, stopped when they stop. The server relays any other
+                value sent by a client as started. Best-effort: hide the indicator after about 7 seconds
+                without a new started.
+          required:
+            - roomId
+            - userId
+            - status
+
+    WsError:
+      allOf:
+        - $ref: "#/components/schemas/WsEvent"
+        - type: object
+          properties:
+            type:
+              type: string
+              default: "Error"
+            message:
+              type: string
+            requestId:
+              type: string
+            code:
+              type: string
+          required:
+            - message
+
+    WsPong:
+      allOf:
+        - $ref: "#/components/schemas/WsEvent"
+        - type: object
+          properties:
+            type:
+              type: string
+              default: "Pong"

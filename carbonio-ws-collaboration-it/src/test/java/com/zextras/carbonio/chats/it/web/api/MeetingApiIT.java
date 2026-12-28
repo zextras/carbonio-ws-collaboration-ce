@@ -19,7 +19,9 @@ import com.zextras.carbonio.chats.core.data.entity.Participant;
 import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.VideoServerMeeting;
 import com.zextras.carbonio.chats.core.data.type.MeetingType;
+import com.zextras.carbonio.chats.core.data.type.RoomType;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
+import com.zextras.carbonio.chats.core.repository.SystemEventRepository;
 import com.zextras.carbonio.chats.it.annotations.ApiIntegrationTest;
 import com.zextras.carbonio.chats.it.entity.ParticipantBuilder;
 import com.zextras.carbonio.chats.it.tools.ResteasyRequestDispatcher;
@@ -40,15 +42,19 @@ import com.zextras.carbonio.chats.model.MeetingDto;
 import com.zextras.carbonio.chats.model.MeetingTypeDto;
 import com.zextras.carbonio.chats.model.NewMeetingDataDto;
 import com.zextras.carbonio.chats.model.ParticipantDto;
-import com.zextras.carbonio.chats.model.RoomTypeDto;
 import com.zextras.carbonio.chats.model.SessionDescriptionProtocolDto;
 import com.zextras.carbonio.chats.model.SubscriptionUpdatesDto;
+import io.ebean.Database;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.jboss.resteasy.mock.MockHttpResponse;
 import org.junit.jupiter.api.BeforeAll;
@@ -67,6 +73,8 @@ class MeetingApiIT {
   private final VideoServerMockServer videoServerMockServer;
   private final com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor
       videoServerMonitor;
+  private final SystemEventRepository systemEventRepository;
+  private final Database database;
 
   public MeetingApiIT(
       MeetingsApi meetingsApi,
@@ -77,7 +85,9 @@ class MeetingApiIT {
       IntegrationTestUtils integrationTestUtils,
       VideoServerMockServer videoServerMockServer,
       com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor
-          videoServerMonitor) {
+          videoServerMonitor,
+      SystemEventRepository systemEventRepository,
+      Database database) {
     this.dispatcher = dispatcher;
     this.participantRepository = participantRepository;
     this.meetingTestUtils = meetingTestUtils;
@@ -85,6 +95,8 @@ class MeetingApiIT {
     this.integrationTestUtils = integrationTestUtils;
     this.videoServerMockServer = videoServerMockServer;
     this.videoServerMonitor = videoServerMonitor;
+    this.systemEventRepository = systemEventRepository;
+    this.database = database;
     this.dispatcher.getRegistry().addSingletonResource(meetingsApi);
   }
 
@@ -132,7 +144,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("room1")
               .description("Room one"),
           List.of(
@@ -156,6 +168,7 @@ class MeetingApiIT {
       assertEquals(false, meeting.isActive());
       assertEquals(MeetingTypeDto.PERMANENT, meeting.getMeetingType());
       assertEquals("test", meeting.getName());
+      assertNotNull(meeting.getCreatedAt());
     }
 
     @Test
@@ -166,7 +179,7 @@ class MeetingApiIT {
           integrationTestUtils.generateAndSaveRoom(
               Room.create()
                   .id(room1Id.toString())
-                  .type(RoomTypeDto.GROUP)
+                  .type(RoomType.GROUP)
                   .name("room1")
                   .description("Room one"),
               List.of(
@@ -226,7 +239,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("room1")
               .description("Room one"),
           List.of(
@@ -296,7 +309,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("room1")
               .description("Room one"),
           List.of(
@@ -348,7 +361,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("room1")
               .description("Room one"),
           List.of(
@@ -415,6 +428,185 @@ class MeetingApiIT {
       assertEquals(false, meeting.isActive());
       assertEquals(0, meeting.getParticipants().size());
     }
+
+    @Test
+    @DisplayName(
+        "If the authenticated user isn't a member of the room then it returns a status code 403 and"
+            + " the meeting stays active")
+    void stopMeeting_testUserIsNotRoomMember() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create()
+              .id(room1Id.toString())
+              .type(RoomType.GROUP)
+              .name("room1")
+              .description("Room one"),
+          List.of(
+              RoomMemberField.create().id(user2Id).owner(true),
+              RoomMemberField.create().id(user3Id)));
+      UUID meeting1Id =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              MeetingType.PERMANENT,
+              List.of(
+                  ParticipantBuilder.create(user2Id, user2Queue)
+                      .audioStreamOn(false)
+                      .videoStreamOn(true),
+                  ParticipantBuilder.create(user3Id, user3Queue)
+                      .audioStreamOn(false)
+                      .videoStreamOn(false)),
+              true);
+
+      MockHttpResponse response = dispatcher.post(url(meeting1Id), user1Token);
+
+      assertEquals(403, response.getStatus());
+      assertEquals(0, response.getOutput().length);
+      Optional<Meeting> meeting = meetingTestUtils.getMeetingById(meeting1Id);
+      assertTrue(meeting.isPresent());
+      assertTrue(meeting.get().getActive());
+      assertEquals(2, meeting.get().getParticipants().size());
+    }
+
+    @Test
+    @DisplayName("The ended line duration is computed from the database times")
+    void stopMeeting_testEndedLineDurationFromDatabaseTimes() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create().id(room1Id.toString()).type(RoomType.ONE_TO_ONE),
+          List.of(
+              RoomMemberField.create().id(user1Id).owner(true),
+              RoomMemberField.create().id(user2Id)));
+      UUID meeting1Id =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              MeetingType.PERMANENT,
+              List.of(
+                  ParticipantBuilder.create(user1Id, user1Queue),
+                  ParticipantBuilder.create(user2Id, user2Queue)),
+              true);
+      database
+          .sqlUpdate(
+              "UPDATE chats.meeting SET started_at = clock_timestamp() - interval '125 seconds'"
+                  + " WHERE id = ?")
+          .setParameter(1, meeting1Id.toString())
+          .execute();
+      Instant startedAt =
+          database
+              .sqlQuery("SELECT started_at FROM chats.meeting WHERE id = ?")
+              .setParameter(1, meeting1Id.toString())
+              .findOne()
+              .getTimestamp("started_at")
+              .toInstant();
+
+      MockHttpResponse response = dispatcher.post(url(meeting1Id), user1Token);
+      assertEquals(200, response.getStatus());
+
+      SystemEvent ended =
+          systemEventRepository.findByRoomId(room1Id.toString()).stream()
+              .filter(event -> "MEETING_ENDED".equals(event.getType()))
+              .findFirst()
+              .orElseThrow();
+      Map<String, Object> content =
+          objectMapper.readValue(ended.getContent(), new TypeReference<>() {});
+      long expected = Duration.between(startedAt, ended.getCreatedAt().toInstant()).toSeconds();
+      assertEquals(125L, expected);
+      assertEquals(expected, ((Number) content.get("durationSec")).longValue());
+      assertEquals(startedAt.toEpochMilli(), ((Number) content.get("startedAt")).longValue());
+      assertEquals(user1Id.toString(), content.get("endedBy"));
+      assertEquals(meeting1Id.toString(), content.get("meetingId"));
+    }
+
+    @Test
+    @DisplayName("Stop a meeting on a temporary room with non-moderator members")
+    void stopMeeting_testOkTemporaryRoomWithNonModeratorMembers() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create()
+              .id(room1Id.toString())
+              .type(RoomType.TEMPORARY)
+              .name("room1")
+              .description("Room one"),
+          List.of(
+              RoomMemberField.create().id(user1Id).owner(true),
+              RoomMemberField.create().id(user2Id),
+              RoomMemberField.create().id(user3Id)));
+      UUID meeting1Id =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              MeetingType.SCHEDULED,
+              List.of(
+                  ParticipantBuilder.create(user1Id, user1Queue)
+                      .audioStreamOn(true)
+                      .videoStreamOn(true),
+                  ParticipantBuilder.create(user2Id, user2Queue)
+                      .audioStreamOn(false)
+                      .videoStreamOn(true),
+                  ParticipantBuilder.create(user3Id, user3Queue)
+                      .audioStreamOn(false)
+                      .videoStreamOn(false)),
+              true);
+      meetingTestUtils.insertVideoServerMeeting(
+          meeting1Id.toString(),
+          "connectionId",
+          "audioHandleId",
+          "videoHandleId",
+          "audioRoomId",
+          "videoRoomId");
+      videoServerMockServer.mockRequestedResponse(
+          "POST",
+          "/janus/connectionId/videoHandleId",
+          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"destroy\",\"room\":\"videoRoomId\",\"permanent\":false},\"apisecret\":\"secret\"}",
+          "{\"janus\":\"success\",\"plugindata\":{\"data\":{\"videoroom\":\"destroyed\"}}}",
+          true);
+      videoServerMockServer.mockRequestedResponse(
+          "POST",
+          "/janus/connectionId/audioHandleId",
+          "{\"janus\":\"message\",\"transaction\":\"${json-unit.ignore-element}\",\"body\":{\"request\":\"destroy\",\"room\":\"audioRoomId\",\"permanent\":false},\"apisecret\":\"secret\"}",
+          "{\"janus\":\"success\",\"plugindata\":{\"data\":{\"audiobridge\":\"destroyed\"}}}",
+          true);
+      videoServerMockServer.mockRequestedResponse(
+          "POST",
+          "/janus/connectionId/audioHandleId",
+          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
+          "{\"janus\":\"success\"}",
+          true);
+      videoServerMockServer.mockRequestedResponse(
+          "POST",
+          "/janus/connectionId/videoHandleId",
+          "{\"janus\":\"detach\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
+          "{\"janus\":\"success\"}",
+          true);
+      videoServerMockServer.mockRequestedResponse(
+          "POST",
+          "/janus/connectionId",
+          "{\"janus\":\"destroy\",\"transaction\":\"${json-unit.ignore-element}\",\"apisecret\":\"secret\"}",
+          "{\"janus\":\"success\"}",
+          true);
+      MockHttpResponse response = dispatcher.post(url(meeting1Id), user1Token);
+      assertEquals(200, response.getStatus());
+      MeetingDto meeting =
+          objectMapper.readValue(response.getContentAsString(), new TypeReference<>() {});
+      assertEquals(meeting1Id, meeting.getId());
+      assertEquals(false, meeting.isActive());
+      assertEquals(0, meeting.getParticipants().size());
+      Optional<Room> room = integrationTestUtils.getRoomById(room1Id);
+      assertTrue(room.isPresent());
+      assertEquals(1, room.get().getSubscriptions().size());
+      Subscription subscription = room.get().getSubscriptions().get(0);
+      assertTrue(subscription.isOwner());
+      assertEquals(user1Id.toString(), subscription.getUserId());
+      List<SystemEvent> removals =
+          systemEventRepository.findByRoomId(room1Id.toString()).stream()
+              .filter(event -> "MEMBER_REMOVED".equals(event.getType()))
+              .toList();
+      assertEquals(2, removals.size());
+      assertTrue(removals.stream().allMatch(e -> user1Id.toString().equals(e.getActorId())));
+      Set<String> removedUserIds = new HashSet<>();
+      for (SystemEvent removal : removals) {
+        Map<String, String> content =
+            objectMapper.readValue(removal.getContent(), new TypeReference<>() {});
+        assertEquals(user1Id.toString(), content.get("removedByUserId"));
+        removedUserIds.add(content.get("removedUserId"));
+      }
+      assertEquals(Set.of(user2Id.toString(), user3Id.toString()), removedUserIds);
+    }
   }
 
   @Nested
@@ -429,7 +621,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("room1")
               .description("Room one"),
           List.of(
@@ -439,7 +631,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room2Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("room2")
               .description("Room two"),
           List.of(
@@ -449,7 +641,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room3Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("room3")
               .description("Room three"),
           List.of(
@@ -553,7 +745,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("room1")
               .description("Room one"),
           List.of(
@@ -563,7 +755,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room2Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("room2")
               .description("Room two"),
           List.of(
@@ -573,7 +765,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room3Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("room3")
               .description("Room three"),
           List.of(
@@ -595,7 +787,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("room1")
               .description("Room one"),
           List.of(
@@ -604,7 +796,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room2Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("room2")
               .description("Room two"),
           List.of(
@@ -644,7 +836,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -711,7 +903,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -771,7 +963,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -846,7 +1038,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -910,7 +1102,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -1005,7 +1197,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -1141,7 +1333,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -1219,7 +1411,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.TEMPORARY)
+              .type(RoomType.TEMPORARY)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -1312,7 +1504,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -1404,7 +1596,7 @@ class MeetingApiIT {
           integrationTestUtils.generateAndSaveRoom(
               Room.create()
                   .id(room1Id.toString())
-                  .type(RoomTypeDto.GROUP)
+                  .type(RoomType.GROUP)
                   .name("name")
                   .description("description"),
               List.of(
@@ -1504,6 +1696,7 @@ class MeetingApiIT {
       Optional<Meeting> meetingById = meetingTestUtils.getMeetingById(meetingId);
       assertTrue(meetingById.isPresent());
       assertFalse(meetingById.get().getActive());
+      assertEquals(0, meetingById.get().getParticipants().size());
 
       assertEquals(204, response.getStatus());
       assertEquals(0, response.getOutput().length);
@@ -1515,7 +1708,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.TEMPORARY)
+              .type(RoomType.TEMPORARY)
               .name("name")
               .description("description"),
           List.of(
@@ -1609,7 +1802,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.TEMPORARY)
+              .type(RoomType.TEMPORARY)
               .name("name")
               .description("description"),
           List.of(
@@ -1705,7 +1898,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -1782,7 +1975,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -1878,6 +2071,67 @@ class MeetingApiIT {
     }
 
     @Test
+    @DisplayName(
+        "A moderator kicks a temporary member, who is removed from the room on the moderator's"
+            + " behalf")
+    void kickMeetingParticipant_testOkTemporaryMemberRemovedByModerator() throws Exception {
+      integrationTestUtils.generateAndSaveRoom(
+          Room.create()
+              .id(room1Id.toString())
+              .type(RoomType.TEMPORARY)
+              .name("name")
+              .description("description"),
+          List.of(
+              RoomMemberField.create().id(user1Id).owner(true),
+              RoomMemberField.create().id(user3Id).owner(true),
+              RoomMemberField.create().id(user2Id).temporary(true)));
+      UUID meetingId =
+          meetingTestUtils.generateAndSaveMeeting(
+              room1Id,
+              MeetingType.SCHEDULED,
+              List.of(
+                  ParticipantBuilder.create(user1Id, user1Queue),
+                  ParticipantBuilder.create(user2Id, user2Queue),
+                  ParticipantBuilder.create(user3Id, user3Queue)),
+              true);
+      mockVideoServerDestroyUser2(meetingId);
+      String firstOwnerId =
+          integrationTestUtils.getRoomById(room1Id).orElseThrow().getSubscriptions().stream()
+              .filter(Subscription::isOwner)
+              .map(Subscription::getUserId)
+              .findFirst()
+              .orElseThrow();
+      boolean user1IsFirstOwner = user1Id.toString().equals(firstOwnerId);
+      UUID moderatorId = user1IsFirstOwner ? user3Id : user1Id;
+      String moderatorQueue = user1IsFirstOwner ? user3Queue : user1Queue;
+      String moderatorToken =
+          user1IsFirstOwner
+              ? MockedAccount.getAccount(MockedAccountType.LUCY_VAN_PELT).getToken()
+              : user1Token;
+
+      MockHttpResponse response =
+          dispatcher.post(
+              url(meetingId), body(user2Id), Map.of("queue-id", moderatorQueue), moderatorToken);
+
+      assertEquals(204, response.getStatus());
+      assertFalse(isUser2Participant(meetingId));
+      assertTrue(
+          integrationTestUtils.getRoomById(room1Id).orElseThrow().getSubscriptions().stream()
+              .noneMatch(subscription -> user2Id.toString().equals(subscription.getUserId())));
+      List<SystemEvent> removals =
+          systemEventRepository.findByRoomId(room1Id.toString()).stream()
+              .filter(event -> "MEMBER_REMOVED".equals(event.getType()))
+              .toList();
+      assertEquals(1, removals.size());
+      assertEquals(moderatorId.toString(), removals.get(0).getActorId());
+      Map<String, String> content =
+          objectMapper.readValue(removals.get(0).getContent(), new TypeReference<>() {});
+      assertEquals(
+          Map.of("removedByUserId", moderatorId.toString(), "removedUserId", user2Id.toString()),
+          content);
+    }
+
+    @Test
     @DisplayName("If the authenticated user isn't a moderator then it returns a status code 403")
     void kickMeetingParticipant_testErrorUserIsNotAModerator() throws Exception {
       UUID meetingId = generateMeeting(false);
@@ -1923,7 +2177,7 @@ class MeetingApiIT {
     @DisplayName("If the meeting is a one-to-one then it returns a status code 400")
     void kickMeetingParticipant_testErrorOneToOneMeeting() throws Exception {
       integrationTestUtils.generateAndSaveRoom(
-          Room.create().id(room1Id.toString()).type(RoomTypeDto.ONE_TO_ONE),
+          Room.create().id(room1Id.toString()).type(RoomType.ONE_TO_ONE),
           List.of(
               RoomMemberField.create().id(user1Id).owner(true),
               RoomMemberField.create().id(user2Id).owner(true)));
@@ -1948,7 +2202,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -2034,7 +2288,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -2091,7 +2345,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -2125,7 +2379,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -2211,7 +2465,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -2265,7 +2519,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -2338,7 +2592,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -2399,7 +2653,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -2432,7 +2686,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -2499,7 +2753,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -2560,7 +2814,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -2592,7 +2846,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -2673,7 +2927,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -2713,7 +2967,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -2751,7 +3005,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -2821,7 +3075,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -2881,7 +3135,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -2915,7 +3169,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -3001,7 +3255,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -3054,7 +3308,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -3128,7 +3382,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -3211,7 +3465,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -3295,7 +3549,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -3400,7 +3654,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(
@@ -3483,7 +3737,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -3573,7 +3827,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -3669,7 +3923,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -3759,7 +4013,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -3790,7 +4044,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(RoomMemberField.create().id(user1Id).owner(true)));
@@ -3824,7 +4078,7 @@ class MeetingApiIT {
       integrationTestUtils.generateAndSaveRoom(
           Room.create()
               .id(room1Id.toString())
-              .type(RoomTypeDto.GROUP)
+              .type(RoomType.GROUP)
               .name("name")
               .description("description"),
           List.of(

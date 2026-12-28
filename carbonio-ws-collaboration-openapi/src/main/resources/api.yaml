@@ -6,27 +6,8 @@ openapi: 3.0.3
 info:
   title: Zextras Carbonio Workstream Collaboration API
   description: Zextras Carbonio Workstream Collaboration HTTP APIs definition.
-  version: 1.6.16
-  x-supported-versions:
-    [
-      "1.6.16",
-      "1.6.15",
-      "1.6.14",
-      "1.6.13",
-      "1.6.12",
-      "1.6.11",
-      "1.6.10",
-      "1.6.9",
-      "1.6.8",
-      "1.6.7",
-      "1.6.6",
-      "1.6.5",
-      "1.6.4",
-      "1.6.3",
-      "1.6.2",
-      "1.6.1",
-      "1.6.0",
-    ]
+  version: 2.0.0
+  x-supported-versions: [ "2.0.0" ]
 
 servers:
   - url: http://localhost:10000
@@ -425,28 +406,6 @@ paths:
           $ref: "#/components/responses/403ForbiddenResponse"
         404:
           $ref: "#/components/responses/404NotFoundResponse"
-    post:
-      tags:
-        - Rooms
-        - Attachments
-      summary: Insert an attachment
-      operationId: insertAttachment
-      parameters:
-        - $ref: "#/components/parameters/pathRoomId"
-        - $ref: "#/components/parameters/headerFileName"
-        - $ref: "#/components/parameters/headerMimeType"
-        - $ref: "#/components/parameters/headerDescription"
-        - $ref: "#/components/parameters/headerMessageId"
-        - $ref: "#/components/parameters/headerReplyId"
-        - $ref: "#/components/parameters/headerArea"
-        - $ref: "#/components/parameters/headerContentLength"
-      requestBody:
-        $ref: "#/components/requestBodies/InsertAttachmentRequest"
-      responses:
-        201:
-          $ref: "#/components/responses/201InsertAttachmentResponse"
-        413:
-          $ref: "#/components/responses/413PayloadTooLargeResponse"
     delete:
       tags:
         - Rooms
@@ -466,39 +425,549 @@ paths:
           $ref: "#/components/responses/403ForbiddenResponse"
         404:
           $ref: "#/components/responses/404NotFoundResponse"
-    put:
+    post:
       tags:
         - Rooms
         - Attachments
       summary: Insert an attachment with multipart/form-data
       operationId: insertAttachmentMultipart
+      description: >
+        Answers 404 when `replyToId` is not a message of the room.
+        Idempotent on `tempId` for 1 hour per room and sender: a later upload with the same
+        `tempId` stores no file, creates no message, sends no event and no push notification, and
+        answers 201 with the message created by the first request with that `tempId`, in its current state. It answers
+        409 while the first request with that `tempId` has not completed yet. A failed upload frees
+        its `tempId`. If the server stops during an upload or the claim release fails, retries with
+        the same `tempId` answer 409 until the claim expires after 1 hour; the client should then
+        send with a new `tempId`. Text sends and uploads share the same `tempId` space.
       parameters:
         - $ref: "#/components/parameters/pathRoomId"
       requestBody:
         $ref: "#/components/requestBodies/InsertAttachmentRequestMultipart"
       responses:
         201:
-          $ref: "#/components/responses/201InsertAttachmentResponse"
+          $ref: '#/components/responses/201InsertAttachmentResponse'
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
+        409:
+          $ref: "#/components/responses/409Conflict"
+  /rooms/{roomId}/messages:
+    post:
+      tags:
+        - Rooms
+      summary: Send a message to a room
+      operationId: sendMessage
+      description: >
+        Answers 404 when `replyToId` is not a message of the room.
+        Idempotent on `tempId` for 1 hour per room and sender: a later request with the same
+        `tempId` creates no message, sends no event and no push notification, and answers 201 with
+        the message created by the first request, in its current state (edited text, `deletedInfo`).
+        It answers 409 while the first request with that `tempId` has not completed yet. Without
+        `tempId` every request creates a message.
+      parameters:
+        - $ref: "#/components/parameters/pathRoomId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageRequest'
+      responses:
+        201:
+          description: Message sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        403:
+          $ref: "#/components/responses/403ForbiddenResponse"
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
+        409:
+          $ref: "#/components/responses/409Conflict"
+  /rooms/{roomId}/messages/export:
+    get:
+      tags:
+        - Rooms
+      operationId: exportRoomMessages
+      summary: Streams the full message history of a room as a downloadable text file
+      description: >
+        Streams the entire message history of the room (oldest to newest) as a
+        text/plain attachment, respecting the requesting user's cleared-history
+        lower bound. Streamed server-side with constant memory.
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+        - in: query
+          name: tz
+          description: IANA time zone (e.g. "Europe/Rome") used to render timestamps; defaults to UTC if absent or invalid.
+          schema:
+            type: string
+          required: false
+        - in: query
+          name: deletedPlaceholder
+          description: Localized label substituted for a deleted message body; defaults to "Deleted message".
+          schema:
+            type: string
+          required: false
+      responses:
+        '200':
+          description: The chat history as a plain-text file
+          content:
+            text/plain:
+              schema:
+                type: string
+                format: binary
+        '403':
+          $ref: '#/components/responses/403ForbiddenResponse'
+        '404':
+          $ref: '#/components/responses/404NotFoundResponse'
+  /rooms/{roomId}/messages/search:
+    get:
+      tags:
+        - Rooms
+      summary: Search messages in a room
+      operationId: searchMessages
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+        - in: query
+          name: q
+          description: Search query text
+          schema:
+            type: string
+          required: true
+        - in: query
+          name: limit
+          description: Maximum number of results
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 200
+          required: false
+        - in: query
+          name: before
+          description: >
+            ISO-8601 timestamp cursor — return messages older than this date (for pagination).
+            Stored times have microsecond precision: send the exact value of the oldest result.
+            Send its id as `beforeId` too.
+          schema:
+            type: string
+          required: false
+        - in: query
+          name: beforeId
+          description: >
+            Message ID that anchors the page boundary together with `before`.
+            When provided alongside `before`, pagination uses a composite cursor
+            (created_at, id) < (before, beforeId), so messages that share the same timestamp
+            across page boundaries are neither skipped nor repeated.
+            The server anchors the page on the stored creation time of the
+            `beforeId` message rather than on the client-supplied `before`, when the message exists.
+          schema:
+            type: string
+          required: false
+      responses:
+        200:
+          description: Search results with pagination metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageSearchResult'
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
+  /rooms/{roomId}/pin:
+    get:
+      tags:
+        - Rooms
+      summary: Retrieves the pinned message of a room
+      operationId: getPinnedMessages
+      description: >
+        A room has at most one pinned message, so the array holds 0 or 1 items. The pin, its
+        attachment and its quoted message are returned whatever the caller's cleared-history
+        instant.
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+      responses:
+        200:
+          description: List of pinned messages
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PinnedMessage'
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
+  /rooms/{roomId}/messages/{messageId}/pin:
+    put:
+      tags:
+        - Rooms
+      summary: Pin a message in a room
+      operationId: pinMessage
+      description: >
+        Pins the message, replacing the room's current pin if any (one pin per room). Writes a
+        MESSAGE_PINNED system event and broadcasts MessagePinned; replacing a pin sends no
+        MessageUnpinned for the previous message. Answers 404 when the message is not in the room
+        or is deleted.
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+        - $ref: '#/components/parameters/pathMessageId'
+      responses:
+        204:
+          description: Message pinned successfully
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
+    delete:
+      tags:
+        - Rooms
+      summary: Unpin a message in a room
+      operationId: unpinMessage
+      description: >
+        Removes the pin when this message is the room's current pin: writes a MESSAGE_UNPINNED
+        system event and broadcasts MessageUnpinned. When the message is not pinned it answers 204
+        and does nothing (no system event, no WebSocket event). Deleting the pinned message unpins it
+        as well.
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+        - $ref: '#/components/parameters/pathMessageId'
+      responses:
+        204:
+          description: Message unpinned successfully
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
+  /rooms/{roomId}/messages/{messageId}/edit:
+    put:
+      tags:
+        - Rooms
+      summary: Edit a message
+      operationId: editMessage
+      description: >
+        Only the sender can edit, while the message is not older than the caller's
+        `carbonioWscMessageEditTimeLimit` (10 minutes for guests; no limit set means no edit).
+        Answers 403 once the time limit has expired.
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+        - $ref: '#/components/parameters/pathMessageId'
+      requestBody:
+        description: New message text
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditMessageRequest'
+      responses:
+        200:
+          description: Message edited successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
+  /rooms/{roomId}/messages/{messageId}:
+    delete:
+      tags:
+        - Rooms
+      summary: Delete a message
+      operationId: deleteMessage
+      description: >
+        Only the sender can delete, while the message is not older than the caller's
+        `carbonioWscMessageDeleteTimeLimit` (10 minutes for guests; no limit set means no delete).
+        Answers 403 once the time limit has expired. Deleting an own attachment with
+        `DELETE /attachments/{fileId}` has no time limit.
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+        - $ref: '#/components/parameters/pathMessageId'
+      responses:
+        204:
+          description: Message deleted successfully
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
   /rooms/{roomId}/forward:
     post:
       tags:
         - Rooms
-        - Attachments
-      summary: Message forwarding
+      summary: Forward multiple messages to a room
       operationId: forwardMessages
+      description: Answers 404 when a source message is missing, deleted or not in the room.
       parameters:
-        - $ref: "#/components/parameters/pathRoomId"
+        - $ref: '#/components/parameters/pathRoomId'
       requestBody:
-        $ref: "#/components/requestBodies/ForwardMessagesRequest"
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForwardMessagesRequest'
+      responses:
+        '201':
+          description: Messages forwarded
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Message'
+        '401':
+          $ref: '#/components/responses/401UnauthorizedResponse'
+        '403':
+          $ref: '#/components/responses/403ForbiddenResponse'
+        '404':
+          $ref: '#/components/responses/404NotFoundResponse'
+  /rooms/{roomId}/messages/{messageId}/forward:
+    post:
+      tags:
+        - Rooms
+      summary: Forward a message to another room
+      operationId: forwardMessage
+      description: Answers 404 when the source message is missing, deleted or not in the room.
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+        - $ref: '#/components/parameters/pathMessageId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForwardMessageRequest'
+      responses:
+        201:
+          description: Message forwarded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
+  /rooms/{roomId}/messages/{messageId}/reaction:
+    put:
+      tags:
+        - Rooms
+      summary: Set the caller's reaction on a message
+      operationId: setReaction
+      description: >
+        A user has one reaction per message. Creates it (ReactionChanged operation added) or
+        replaces a different one (operation updated, with previousReaction); the same emoji is a
+        no-op without any event. Answers 404 when the message is not in the room or is deleted.
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+        - $ref: '#/components/parameters/pathMessageId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetReactionRequest'
       responses:
         204:
-          $ref: "#/components/responses/204ForwardMessagesResponse"
-        401:
-          $ref: "#/components/responses/401UnauthorizedResponse"
+          description: Reaction set successfully
+        400:
+          $ref: '#/components/responses/400BadRequestResponse'
         403:
-          $ref: "#/components/responses/403ForbiddenResponse"
+          $ref: '#/components/responses/403ForbiddenResponse'
         404:
-          $ref: "#/components/responses/404NotFoundResponse"
+          $ref: '#/components/responses/404NotFoundResponse'
+    delete:
+      tags:
+        - Rooms
+      summary: Remove the caller's reaction from a message
+      operationId: removeReaction
+      description: >
+        Removes the caller's reaction, whatever its emoji, and broadcasts ReactionChanged operation
+        removed. Answers 204 without any event when the caller has no reaction on the message, 404
+        when the message is not in the room.
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+        - $ref: '#/components/parameters/pathMessageId'
+      responses:
+        204:
+          description: Reaction removed successfully
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
+  /rooms/{roomId}/timeline:
+    get:
+      tags:
+        - Rooms
+      summary: Retrieves paginated timeline for a room including messages and system events
+      operationId: getTimeline
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+        - in: query
+          name: before
+          description: >
+            ISO-8601 timestamp cursor - return items before this date.
+            Stored times have microsecond precision: send the full value, not a millisecond-truncated one.
+          schema:
+            type: string
+          required: false
+        - in: query
+          name: beforeId
+          description: >
+            Message ID that anchors the page boundary together with `before`.
+            When provided alongside `before`, pagination uses a composite cursor
+            (created_at, id) < (before, beforeId) to avoid skipping messages that
+            share the same timestamp across page boundaries.
+            The server anchors the page on the stored creation time of the
+            `beforeId` item rather than on the client-supplied `before`, when the item exists.
+          schema:
+            type: string
+          required: false
+        - in: query
+          name: after
+          description: ISO-8601 timestamp cursor - return items after this date
+          schema:
+            type: string
+          required: false
+        - in: query
+          name: afterId
+          description: >
+            Item ID that anchors the page boundary together with `after`.
+            When provided alongside `after`, pagination uses a composite cursor
+            (created_at, id) > (after, afterId), so items that share the same timestamp
+            across page boundaries are neither skipped nor repeated.
+            The server anchors the page on the stored creation time of the
+            `afterId` item rather than on the client-supplied `after`, when the item exists.
+          schema:
+            type: string
+          required: false
+        - in: query
+          name: around
+          description: ISO-8601 timestamp cursor - return items around this date
+          schema:
+            type: string
+          required: false
+        - in: query
+          name: aroundId
+          description: >
+            Item ID that anchors the page together with `around`: the page is centred on that item
+            using the composite order (created_at, id), so items that share its timestamp are placed
+            consistently. The server anchors the page on the stored creation time of the
+            `aroundId` item rather than on the client-supplied `around`, when the item exists.
+          schema:
+            type: string
+          required: false
+        - in: query
+          name: limit
+          description: Maximum number of items to return
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 200
+          required: false
+      responses:
+        200:
+          description: Timeline with items, pagination flags, and read markers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Timeline'
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
+  /rooms/{roomId}/read:
+    get:
+      tags:
+        - Rooms
+      summary: Retrieves read markers for all current room members
+      operationId: getRoomReadMarkers
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+      responses:
+        200:
+          description: List of read markers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReadMarker'
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
+    put:
+      tags:
+        - Rooms
+      summary: Marks the room as read up to the given timeline item
+      operationId: markRead
+      description: Answers 400 when itemId is missing or blank, and 404 when the room does not exist or the item is not a message or system event of the room or is hidden by the caller's cleared history.
+      parameters:
+        - $ref: '#/components/parameters/pathRoomId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - itemId
+              properties:
+                itemId:
+                  type: string
+                  description: id of the last read timeline item (message or system event); the marker becomes that item's creation time
+      responses:
+        204:
+          description: Read marker updated
+        400:
+          $ref: '#/components/responses/400BadRequestResponse'
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
+  /inbox:
+    get:
+      tags:
+        - Rooms
+      summary: Retrieves inbox with last item and unread count per room
+      operationId: getInbox
+      responses:
+        200:
+          description: Inbox entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InboxResponse'
+  /presence/batch:
+    post:
+      tags:
+        - Users
+      summary: Get presence status for multiple users
+      description: Any user's presence can be requested; at most 100 user IDs per request.
+      operationId: getPresenceBatch
+      requestBody:
+        description: List of user IDs
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PresenceBatchRequest'
+      responses:
+        200:
+          description: Presence status list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PresenceBatchResponse'
+        400:
+          $ref: "#/components/responses/400BadRequestResponse"
   /attachments/{fileId}:
     delete:
       tags:
@@ -824,6 +1293,8 @@ paths:
           $ref: "#/components/responses/403ForbiddenResponse"
         404:
           $ref: "#/components/responses/404NotFoundResponse"
+        424:
+          $ref: "#/components/responses/424MeetingFailedDependencyResponse"
   /meetings/{meetingId}/stop:
     post:
       tags:
@@ -859,7 +1330,26 @@ paths:
         403:
           $ref: "#/components/responses/403ForbiddenResponse"
         404:
-          $ref: "#/components/responses/404NotFoundResponse"
+          $ref: '#/components/responses/404NotFoundResponse'
+        424:
+          $ref: "#/components/responses/424MeetingFailedDependencyResponse"
+  /meetings/{meetingId}/decline:
+    post:
+      tags:
+        - Meetings
+      summary: Decline a meeting
+      operationId: declineMeeting
+      parameters:
+        - $ref: '#/components/parameters/pathMeetingId'
+      responses:
+        204:
+          $ref: '#/components/responses/204DeclineMeetingResponse'
+        401:
+          $ref: '#/components/responses/401UnauthorizedResponse'
+        403:
+          $ref: '#/components/responses/403ForbiddenResponse'
+        404:
+          $ref: '#/components/responses/404NotFoundResponse'
   /meetings/{meetingId}/leave:
     post:
       tags:
@@ -867,16 +1357,16 @@ paths:
       summary: Remove the current user to the specified meeting
       operationId: leaveMeeting
       parameters:
-        - $ref: '#/components/parameters/pathMeetingId'
+        - $ref: "#/components/parameters/pathMeetingId"
       responses:
         204:
-          $ref: '#/components/responses/204LeaveMeetingResponse'
+          $ref: "#/components/responses/204LeaveMeetingResponse"
         401:
-          $ref: '#/components/responses/401UnauthorizedResponse'
+          $ref: "#/components/responses/401UnauthorizedResponse"
         403:
-          $ref: '#/components/responses/403ForbiddenResponse'
+          $ref: "#/components/responses/403ForbiddenResponse"
         404:
-          $ref: '#/components/responses/404NotFoundResponse'
+          $ref: "#/components/responses/404NotFoundResponse"
   /meetings/{meetingId}/kick:
     post:
       tags:
@@ -903,23 +1393,6 @@ paths:
           $ref: '#/components/responses/403ForbiddenResponse'
         404:
           $ref: '#/components/responses/404NotFoundResponse'
-  /meetings/{meetingId}/decline:
-    post:
-      tags:
-        - Meetings
-      summary: Decline the current user from the specified meeting
-      operationId: declineMeeting
-      parameters:
-        - $ref: "#/components/parameters/pathMeetingId"
-      responses:
-        204:
-          $ref: "#/components/responses/204DeclineMeetingResponse"
-        401:
-          $ref: "#/components/responses/401UnauthorizedResponse"
-        403:
-          $ref: "#/components/responses/403ForbiddenResponse"
-        404:
-          $ref: "#/components/responses/404NotFoundResponse"
   /meetings/{meetingId}/media:
     put:
       tags:
@@ -939,6 +1412,8 @@ paths:
           $ref: "#/components/responses/403ForbiddenResponse"
         404:
           $ref: "#/components/responses/404NotFoundResponse"
+        424:
+          $ref: "#/components/responses/424MeetingFailedDependencyResponse"
   /meetings/{meetingId}/media/answer:
     put:
       tags:
@@ -1026,6 +1501,8 @@ paths:
           $ref: "#/components/responses/403ForbiddenResponse"
         404:
           $ref: "#/components/responses/404NotFoundResponse"
+        424:
+          $ref: "#/components/responses/424MeetingFailedDependencyResponse"
   /meetings/{meetingId}/audio/offer:
     put:
       tags:
@@ -1121,6 +1598,8 @@ paths:
           $ref: '#/components/responses/403ForbiddenResponse'
         404:
           $ref: '#/components/responses/404NotFoundResponse'
+        424:
+          $ref: "#/components/responses/424MeetingFailedDependencyResponse"
 components:
   parameters:
     pathRoomId:
@@ -1153,6 +1632,14 @@ components:
       in: path
       name: fileId
       description: file identifier
+      schema:
+        type: string
+        format: uuid
+      required: true
+    pathMessageId:
+      in: path
+      name: messageId
+      description: message identifier
       schema:
         type: string
         format: uuid
@@ -1210,7 +1697,9 @@ components:
     headerFileName:
       in: header
       name: fileName
-      description: file name encoded to unicode
+      description: >
+        File name, every character written as a 6-character Unicode escape (backslash, u, 4 hex
+        digits per UTF-16 unit), as the official clients send it.
       schema:
         type: string
       required: true
@@ -1229,34 +1718,6 @@ components:
         type: integer
         format: int64
       required: true
-    headerDescription:
-      in: header
-      name: description
-      description: description encoded to unicode
-      schema:
-        type: string
-      required: false
-    headerMessageId:
-      in: header
-      name: messageId
-      description: description
-      schema:
-        type: string
-      required: false
-    headerReplyId:
-      in: header
-      name: replyId
-      description: identifier of the message being replied to
-      schema:
-        type: string
-      required: false
-    headerArea:
-      in: header
-      name: area
-      description: attachment's area
-      schema:
-        type: string
-      required: false
     queryAttachmentLimit:
       in: query
       name: limit
@@ -1264,6 +1725,8 @@ components:
       schema:
         type: integer
         default: 10
+        minimum: 1
+        maximum: 100
       required: false
     queryAttachmentCursor:
       in: query
@@ -1404,14 +1867,6 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/BulkDeleteAttachmentsRequest"
-    InsertAttachmentRequest:
-      description: file stream
-      required: true
-      content:
-        application/octet-stream:
-          schema:
-            type: string
-            format: binary
     InsertAttachmentRequestMultipart:
       description: Attachment upload form data
       required: true
@@ -1424,32 +1879,37 @@ components:
               file:
                 type: string
                 format: binary
-                description: file to upload
-              description:
-                type: string
-                description: description encoded to unicode
-              messageId:
-                type: string
-                description: identifier of the message
-              replyId:
-                type: string
-                description: identifier of the message being replied to
-              area:
-                type: string
-                description: area of the attachment
+                description: >
+                  File to upload. The file name of this part (Content-Disposition filename) is
+                  either the raw name or the whole name written as 6-character Unicode escapes
+                  (backslash, u, 4 hex digits per UTF-16 unit), which is what the official clients
+                  send; a name that cannot be decoded, or longer than 256 characters once
+                  decoded, answers 400.
               contentLength:
                 type: integer
                 format: int64
                 description: content length
+              tempId:
+                type: string
+                maxLength: 64
+                description: client-generated temporary identifier for optimistic UI matching
+              description:
+                type: string
+                maxLength: 8192
+                description: >
+                  Caption of the attachment, sent as raw UTF-8 text (not escaped). Set
+                  Content-Type text/plain; charset=UTF-8 on this part; a text part without a
+                  content type is read as UTF-8.
+              replyToId:
+                type: string
+                description: identifier of the message being replied to
+              area:
+                type: string
+                maxLength: 64
+                description: area of the attachment
             required:
               - file
-    ForwardMessagesRequest:
-      description: Messages forwarding request
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ForwardMessagesList'
+              - contentLength
     JoinMeetingRequest:
       description: user request containing its streams settings to join a meeting
       required: true
@@ -1626,11 +2086,11 @@ components:
             items:
               $ref: '#/components/schemas/User'
     201InsertAttachmentResponse:
-      description: File identifier
+      description: Created message
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Id'
+            $ref: "#/components/schemas/Message"
     200ListRoomAttachmentsInfoResponse:
       description: Paged list of metadata of every attachment uploaded to the room
       content:
@@ -1676,9 +2136,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: "#/components/schemas/Meeting"
-    204ForwardMessagesResponse:
-      description: successfully forwarded the messages
+            $ref: '#/components/schemas/Meeting'
     200CreateMeetingResponse:
       description: The meeting just created
       content:
@@ -1721,12 +2179,12 @@ components:
       description: The queued user was updated successfully
     204DeleteMeetingResponse:
       description: The meeting was deleted successfully
+    204DeclineMeetingResponse:
+      description: Meeting declined
     204LeaveMeetingResponse:
       description: The user exited the meeting successfully
     204KickMeetingParticipantResponse:
       description: The user was kicked out of the meeting successfully
-    204DeclineMeetingResponse:
-      description: The user declined the meeting invitation successfully
     204AudioStreamResponse:
       description: The status of audio stream changed successfully
     204OfferAudioStreamResponse:
@@ -1754,13 +2212,13 @@ components:
     401UnauthorizedResponse:
       description: User not authorized
     403ForbiddenResponse:
-      description: The requester could not access the resource
+      description: >
+        The requester could not access the resource: the authenticated user is not active, does not
+        have the WSC feature enabled, or is not allowed to act on the room or resource
     404NotFoundResponse:
       description: The requested resource was not found
     409Conflict:
       description: The request conflict with the current state
-    413PayloadTooLargeResponse:
-      description: The request had a payload that was too big
     413VideoPreviewTooLargeResponse:
       description: >
         The source video exceeds the configured maximum size for preview generation, so no preview
@@ -1779,6 +2237,11 @@ components:
         Failed Dependency: the previewer's database dependency is unavailable, so video previews
         are temporarily disabled while other preview types keep working. The client should treat
         this like any other previewer-down state and may retry later.
+    424MeetingFailedDependencyResponse:
+      description: >
+        Failed Dependency: the message broker is down or the video server is not ready, so the
+        meeting operation cannot run. Retry later; after a broker outage the server sends the
+        MessageBrokerRestored WebSocket event when meeting operations are available again.
     502BadGatewayResponse:
       description: The service was unavailable
   schemas:
@@ -1831,7 +2294,6 @@ components:
       description: Health dependency types
       enum:
         - database
-        - xmpp_server
         - event_dispatcher
         - storage_service
         - previewer_service
@@ -2072,6 +2534,7 @@ components:
       required: [userId]
     MembersToInsert:
       type: array
+      minItems: 1
       description: members to insert in the room
       items:
         $ref: "#/components/schemas/MemberToInsert"
@@ -2085,9 +2548,10 @@ components:
             historyCleared:
               type: boolean
               default: false
-              description: |
-                indicates whether it can see previous messages,
-                after it has been added to the room
+              description: >
+                true: the new member does NOT see the messages sent before they were added (their
+                cleared-history instant is set to the time of the add and returned as clearedAt);
+                false: the new member sees the whole room history.
           required: [userId, owner, historyCleared]
     MembersInserted:
       type: array
@@ -2147,11 +2611,7 @@ components:
         messageId:
           type: string
           readOnly: true
-          description: identifier of the XMPP message that carries this attachment
-        stanzaId:
-          type: string
-          readOnly: true
-          description: identifier assigned by MongooseIM to the XMPP stanza that delivered this attachment
+          description: identifier of the message that carries this attachment
         area:
           type: string
           readOnly: true
@@ -2252,26 +2712,6 @@ components:
         - Rectangular
       type: string
       description: Class representing all the image shape accepted values
-    ForwardMessagesList:
-      type: array
-      description: Room data
-      items:
-        $ref: "#/components/schemas/ForwardMessage"
-    ForwardMessage:
-      type: object
-      description: Message to forward
-      properties:
-        originalMessage:
-          type: string
-          description: XML message to forward
-        originalMessageSentAt:
-          type: string
-          format: date-time
-          description: date and time the original message was sent
-        description:
-          type: string
-          description: description of the forwarded message
-      required: [originalMessage]
     NewMeetingData:
       type: object
       properties:
@@ -2516,7 +2956,435 @@ components:
         userToModerate:
           type: string
           description: optionally lower the user's hand if I'm a moderator, only works if raised is false
-      required: [raised]
+      required: [ raised ]
+    Message:
+      type: object
+      description: A chat message
+      required: [id, roomId, senderId, text, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        senderId:
+          type: string
+          format: uuid
+        text:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        replyToId:
+          type: string
+          format: uuid
+        editedInfo:
+          $ref: '#/components/schemas/EditedInfo'
+        deletedInfo:
+          $ref: '#/components/schemas/DeletedInfo'
+        forwardedInfo:
+          $ref: '#/components/schemas/ForwardedInfo'
+        attachmentId:
+          type: string
+          format: uuid
+    MessageSearchResult:
+      type: object
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+        hasMore:
+          type: boolean
+      required: [ messages, hasMore ]
+    InboxResponse:
+      type: object
+      description: Inbox payload, one entry per room the user is subscribed to
+      properties:
+        conversations:
+          type: array
+          items:
+            $ref: '#/components/schemas/InboxEntry'
+      required: [ conversations ]
+    InboxEntry:
+      type: object
+      description: |
+        A single conversation in the inbox. Carries everything needed to render a
+        conversation list row without further requests: the room with
+        presence-enriched members, the last item, the unread count and the
+        room's read markers.
+      properties:
+        roomId:
+          type: string
+          format: uuid
+        room:
+          $ref: '#/components/schemas/InboxRoom'
+        lastItem:
+          description: |
+            The newest item visible to the user, either a message or a system
+            event (discriminated by `itemType`), with the same shape as a
+            timeline item. Absent when the room has no visible item. Deleted
+            messages are skipped and items up to the user's cleared-history
+            point are excluded.
+          allOf:
+            - $ref: '#/components/schemas/TimelineItem'
+        unreadCount:
+          type: integer
+          description: |
+            Messages and system events not caused by the current user, newer than
+            the latest of the join time, the cleared history and the read
+            marker. Deleted messages are excluded. Capped at 1000.
+        muted:
+          type: boolean
+          description: indicates whether the current user has muted this room
+        markers:
+          type: array
+          description: read markers of the current members of this room
+          items:
+            $ref: '#/components/schemas/ReadMarker'
+      required: [ roomId, room, unreadCount, muted, markers ]
+    InboxRoom:
+      type: object
+      description: |
+        Room summary embedded in an inbox entry. Distinct from `Room`: its members
+        are enriched with presence, and it omits fields not needed to render a
+        conversation list row.
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: returned for group rooms only
+        description:
+          type: string
+          description: returned for group rooms only
+        type:
+          $ref: '#/components/schemas/RoomType'
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/InboxMember'
+        meetingId:
+          type: string
+          format: uuid
+        userSettings:
+          $ref: '#/components/schemas/RoomUserSettings'
+        pictureUpdatedAt:
+          type: string
+          format: date-time
+          description: returned only if the room picture was set at least once
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required: [ id, type, members, updatedAt ]
+    InboxMember:
+      type: object
+      description: A room member, enriched with presence state
+      properties:
+        userId:
+          type: string
+          format: uuid
+        owner:
+          type: boolean
+        online:
+          type: boolean
+        lastActivity:
+          type: string
+          format: date-time
+          description: |
+            last time the user went offline. Returned whether the user is online or
+            not, when a previous session is known.
+      required: [ userId, owner, online ]
+    EditMessageRequest:
+      type: object
+      required:
+        - text
+      properties:
+        text:
+          type: string
+          maxLength: 8192
+    SendMessageRequest:
+      type: object
+      required:
+        - text
+      properties:
+        text:
+          type: string
+          maxLength: 8192
+        replyToId:
+          type: string
+          format: uuid
+        tempId:
+          type: string
+          maxLength: 64
+    ForwardMessageRequest:
+      type: object
+      required:
+        - toRoomId
+      properties:
+        toRoomId:
+          type: string
+          format: uuid
+    ForwardMessagesRequest:
+      type: object
+      required:
+        - messages
+      properties:
+        messages:
+          type: array
+          items:
+            type: object
+            required:
+              - sourceRoomId
+              - messageId
+            properties:
+              sourceRoomId:
+                type: string
+                format: uuid
+              messageId:
+                type: string
+                format: uuid
+    PresenceBatchRequest:
+      type: object
+      required:
+        - userIds
+      properties:
+        userIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+    PresenceBatchResponse:
+      type: array
+      items:
+        $ref: '#/components/schemas/PresenceStatus'
+    PresenceStatus:
+      type: object
+      required:
+        - userId
+        - online
+      properties:
+        userId:
+          type: string
+          format: uuid
+        online:
+          type: boolean
+        lastActivity:
+          type: string
+          format: date-time
+          description: |
+            last time the user went offline. Returned whether the user is online or
+            not, when a previous session is known.
+    Timeline:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimelineItem'
+        hasMoreBefore:
+          type: boolean
+        hasMoreAfter:
+          type: boolean
+        markers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReadMarker'
+      required: [items, hasMoreBefore, hasMoreAfter, markers]
+    TimelineItemType:
+      type: string
+      enum: [message, system_event]
+    TimelineItem:
+      type: object
+      discriminator:
+        propertyName: itemType
+        mapping:
+          message: '#/components/schemas/ChatMessageTimelineItem'
+          system_event: '#/components/schemas/SystemEventTimelineItem'
+      properties:
+        itemType:
+          $ref: '#/components/schemas/TimelineItemType'
+        createdAt:
+          type: string
+          format: date-time
+      required: [itemType, createdAt]
+    ChatMessageTimelineItem:
+      allOf:
+        - $ref: '#/components/schemas/TimelineItem'
+        - type: object
+          properties:
+            message:
+              $ref: '#/components/schemas/TimelineMessage'
+          required: [message]
+    SystemEventTimelineItem:
+      allOf:
+        - $ref: '#/components/schemas/TimelineItem'
+        - type: object
+          properties:
+            systemEvent:
+              $ref: '#/components/schemas/SystemEvent'
+          required: [systemEvent]
+    TimelineMessage:
+      type: object
+      description: A message within a timeline item
+      properties:
+        id:
+          type: string
+        roomId:
+          type: string
+        senderId:
+          type: string
+        text:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        replyToId:
+          type: string
+        editedInfo:
+          $ref: '#/components/schemas/EditedInfo'
+        deletedInfo:
+          $ref: '#/components/schemas/DeletedInfo'
+        forwardedInfo:
+          $ref: '#/components/schemas/ForwardedInfo'
+        attachment:
+          $ref: '#/components/schemas/MessageAttachment'
+        reactions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReactionGroup'
+        repliedMessage:
+          description: >
+            The full message this one replies to, embedded depth-1 (the embedded message never
+            carries its own repliedMessage). Absent when the message is not a reply or when the
+            original was hard-removed; the caller's cleared history does not hide it.
+          $ref: '#/components/schemas/TimelineMessage'
+      required: [id, roomId, senderId, text, createdAt]
+    EditedInfo:
+      type: object
+      properties:
+        editedAt:
+          type: string
+          format: date-time
+      required: [editedAt]
+    DeletedInfo:
+      type: object
+      properties:
+        deletedBy:
+          type: string
+        deletedAt:
+          type: string
+          format: date-time
+      required: [deletedBy, deletedAt]
+    ForwardedInfo:
+      type: object
+      properties:
+        originalSenderId:
+          type: string
+        originalSentAt:
+          type: string
+          format: date-time
+      required: [originalSenderId, originalSentAt]
+    MessageAttachment:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        mimeType:
+          type: string
+        size:
+          type: integer
+          format: int64
+        area:
+          type: string
+          nullable: true
+      required: [id, name, mimeType, size]
+    SetReactionRequest:
+      type: object
+      properties:
+        reaction:
+          type: string
+          minLength: 1
+          maxLength: 32
+          description: The emoji; at most 32 UTF-16 code units (blank is rejected with 400)
+      required: [reaction]
+    ReactionUser:
+      type: object
+      properties:
+        userId:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+          description: database time of the last set of this reaction (insert or replace)
+      required: [userId, updatedAt]
+    ReactionGroup:
+      type: object
+      properties:
+        reaction:
+          type: string
+        users:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReactionUser'
+      required: [reaction, users]
+    SystemEvent:
+      type: object
+      properties:
+        id:
+          type: string
+        roomId:
+          type: string
+        type:
+          type: string
+        actorId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        content:
+          type: object
+          additionalProperties: true
+      required: [id, roomId, type, actorId, createdAt, content]
+    ReadMarker:
+      type: object
+      properties:
+        userId:
+          type: string
+          format: uuid
+        itemCreatedAt:
+          type: string
+          format: date-time
+          description: creation time of the last timeline item read by the user
+      required: [userId, itemCreatedAt]
+    PinnedMessage:
+      type: object
+      properties:
+        messageId:
+          type: string
+        roomId:
+          type: string
+        pinnedBy:
+          type: string
+        pinnedAt:
+          type: string
+          format: date-time
+        message:
+          description: |
+            The pinned message, with the same shape as a timeline message. It
+            is returned whatever the caller's cleared history, with its
+            `replyToId` and `repliedMessage` when it is a reply.
+          allOf:
+            - $ref: '#/components/schemas/TimelineMessage'
+      required: [messageId, roomId, pinnedBy, message]
     KickParticipant:
       type: object
       description: the participant a moderator wants to kick out of the meeting

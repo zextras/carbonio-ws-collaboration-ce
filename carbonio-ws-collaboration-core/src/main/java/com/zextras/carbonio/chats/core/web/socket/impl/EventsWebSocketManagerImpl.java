@@ -4,8 +4,8 @@
 
 package com.zextras.carbonio.chats.core.web.socket.impl;
 
-import static com.zextras.carbonio.chats.core.web.socket.EventWebSocketSessions.userIdOf;
-import static com.zextras.carbonio.chats.core.web.socket.EventWebSocketSessions.versionOf;
+import static com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions.userIdOf;
+import static com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions.versionOf;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -18,10 +18,12 @@ import com.zextras.carbonio.async.model.EventType;
 import com.zextras.carbonio.async.model.WebsocketConnected;
 import com.zextras.carbonio.chats.core.cache.CacheVideoServerSession;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
+import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.core.service.ParticipantService;
-import com.zextras.carbonio.chats.core.web.socket.EventWebSocketSessions;
+import com.zextras.carbonio.chats.core.service.presence.WsPresenceManager;
 import com.zextras.carbonio.chats.core.web.socket.EventsWebSocketManager;
+import com.zextras.carbonio.chats.core.web.socket.action.WsActionRouter;
 import com.zextras.carbonio.chats.core.web.socket.versioning.WebsocketVersionMigrator;
 import jakarta.websocket.OnClose;
 import jakarta.websocket.OnError;
@@ -31,7 +33,6 @@ import jakarta.websocket.Session;
 import jakarta.websocket.server.ServerEndpoint;
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -44,6 +45,8 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
   private final WebsocketVersionMigrator migrator;
   private final CacheVideoServerSession cacheVideoServerSession;
   private final ParticipantService participantService;
+  private final WsActionRouter wsActionRouter;
+  private final WsPresenceManager wsPresenceManager;
   private final VideoServerMonitor videoServerMonitor;
 
   @Inject
@@ -52,12 +55,16 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
       WebsocketVersionMigrator migrator,
       CacheVideoServerSession cacheVideoServerSession,
       ParticipantService participantService,
+      WsActionRouter wsActionRouter,
+      WsPresenceManager wsPresenceManager,
       EventWebSocketSessions sessions,
       VideoServerMonitor videoServerMonitor) {
     this.objectMapper = objectMapper;
     this.migrator = migrator;
     this.cacheVideoServerSession = cacheVideoServerSession;
     this.participantService = participantService;
+    this.wsActionRouter = wsActionRouter;
+    this.wsPresenceManager = wsPresenceManager;
     this.sessions = sessions;
     this.videoServerMonitor = videoServerMonitor;
   }
@@ -69,12 +76,12 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
     DomainEvent wsConnected =
         WebsocketConnected.create()
             .queueId(UUID.fromString(session.getId()))
-            .type(EventType.WEBSOCKET_CONNECTED)
-            .sentDate(OffsetDateTime.now());
+            .type(EventType.WEBSOCKET_CONNECTED);
     session
         .getAsyncRemote()
         .sendObject(migrator.downgradeIfNeeded(wsConnected, versionOf(session)));
     videoServerMonitor.notifyIfUnavailable(session);
+    wsPresenceManager.onConnect(userIdOf(session), session);
   }
 
   @Override
@@ -84,6 +91,13 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
 
     try {
       ObjectNode node = objectMapper.readValue(message, ObjectNode.class);
+
+      Optional<JsonNode> optActionKey = getKey(node, "action");
+      if (optActionKey.isPresent()) {
+        wsActionRouter.route(userIdOf(session), message, session);
+        return;
+      }
+
       Optional<JsonNode> optTypeKey = getKey(node, "type");
       if (optTypeKey.isEmpty() || !session.isOpen()) return;
       String type = optTypeKey.get().asText();
@@ -92,27 +106,20 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
         case "IceRestart" -> onIceRestart(session, node);
         case "UplinkStatusUpdate" -> onUplinkStatusUpdate(session, node);
         default ->
-            ChatsLogger.info(
+            ChatsLogger.warn(
                 String.format("Unknown event type '%s' when parsing websocket message", type));
       }
     } catch (Exception e) {
       UUID userId = UUID.fromString(userIdOf(session));
       UUID queueId = UUID.fromString(session.getId());
       String userQueue = userId + "/" + queueId;
-      ChatsLogger.warn(String.format("Error sending pong to user/queue '%s'", userQueue));
-      try {
-        session.close();
-      } catch (Exception closeException) {
-        ChatsLogger.warn(
-            String.format(
-                "Error closing websocket session after a message failure for user/queue '%s'",
-                userQueue));
-      }
+      ChatsLogger.warn(
+          String.format("Error parsing websocket message for user/queue '%s'", userQueue));
     }
   }
 
   private void sendPong(Session session) throws JsonProcessingException {
-    var pong = DomainEvent.create().type(EventType.PONG).sentDate(OffsetDateTime.now());
+    var pong = DomainEvent.create().type(EventType.PONG);
     session.getAsyncRemote().sendObject(migrator.downgradeIfNeeded(pong, versionOf(session)));
   }
 
@@ -188,9 +195,14 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
 
   private void handleSessionClose(Session session) {
     if (!sessions.remove(session.getId())) return;
+    String userId = userIdOf(session);
     UUID queueId = UUID.fromString(session.getId());
-    cacheVideoServerSession.add(UUID.fromString(userIdOf(session)), queueId);
-    onSessionDisconnected(queueId);
+    try {
+      cacheVideoServerSession.add(UUID.fromString(userId), queueId);
+      onSessionDisconnected(queueId);
+    } finally {
+      wsPresenceManager.onDisconnect(userId, session);
+    }
   }
 
   private Optional<JsonNode> getKey(ObjectNode node, String key) {

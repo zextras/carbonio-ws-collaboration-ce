@@ -15,6 +15,7 @@ import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.Recoverable;
 import com.rabbitmq.client.RecoveryListener;
 import com.zextras.carbonio.async.model.DomainEvent;
+import com.zextras.carbonio.async.model.WsEvent;
 import com.zextras.carbonio.chats.core.exception.EventDispatcherException;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
@@ -25,6 +26,7 @@ import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -37,6 +39,9 @@ public class EventDispatcherRabbitMq implements EventDispatcher {
   private static final String VIDEO_SERVER_HEADER = "videoserver";
   private static final String VIDEO_SERVER_STARTED_HEADER = "videoserver-started";
   private static final String VIDEO_SERVER_SHUTDOWN_HEADER = "videoserver-shutdown";
+  private static final String RESYNC_HEADER = "resync";
+  private static final BasicProperties RESYNC =
+      new BasicProperties.Builder().headers(Map.of(RESYNC_HEADER, true)).build();
   private static final int MAX_PENDING_EVENTS = 10_000;
   private static final int MAX_USERS_PER_MESSAGE = 1_000;
 
@@ -44,6 +49,7 @@ public class EventDispatcherRabbitMq implements EventDispatcher {
   private final Connection connection;
   private final AtomicReference<Channel> channel = new AtomicReference<>();
   private final AtomicLong dropped = new AtomicLong();
+  private final AtomicBoolean eventsLost = new AtomicBoolean();
   private final ThreadPoolExecutor publisher =
       new ThreadPoolExecutor(
           1,
@@ -82,6 +88,7 @@ public class EventDispatcherRabbitMq implements EventDispatcher {
           @Override
           public void handleRecovery(Recoverable recoverable) {
             ChatsLogger.info("Event dispatcher recovered the message broker connection");
+            publisher.execute(EventDispatcherRabbitMq.this::resyncIfEventsLost);
           }
 
           @Override
@@ -116,12 +123,24 @@ public class EventDispatcherRabbitMq implements EventDispatcher {
   @Override
   public void sendToUserExchange(List<String> usersIds, DomainEvent event) {
     if (usersIds.isEmpty()) return;
-    serialize(event).ifPresent(body -> publishToUsers(usersIds, body));
+    serialize(event, event.getType()).ifPresent(body -> publishToUsers(usersIds, body));
   }
 
   @Override
   public void sendToUserQueue(String userId, String queueId, DomainEvent event) {
-    serialize(event).ifPresent(body -> publish(Map.of(QUEUE_ID_HEADER, queueId), body));
+    serialize(event, event.getType())
+        .ifPresent(body -> publish(Map.of(QUEUE_ID_HEADER, queueId), body));
+  }
+
+  @Override
+  public void sendWsEvent(String userId, WsEvent event) {
+    sendWsEvent(List.of(userId), event);
+  }
+
+  @Override
+  public void sendWsEvent(List<String> usersIds, WsEvent event) {
+    if (usersIds.isEmpty()) return;
+    serialize(event, event.getType()).ifPresent(body -> publishToUsers(usersIds, body));
   }
 
   @Override
@@ -139,11 +158,11 @@ public class EventDispatcherRabbitMq implements EventDispatcher {
     publish(Map.of(VIDEO_SERVER_HEADER, emitter, VIDEO_SERVER_SHUTDOWN_HEADER, true), new byte[0]);
   }
 
-  private Optional<byte[]> serialize(DomainEvent event) {
+  private Optional<byte[]> serialize(Object event, Object type) {
     try {
       return Optional.of(objectMapper.writeValueAsBytes(event));
     } catch (JsonProcessingException e) {
-      ChatsLogger.warn(String.format("Unable to serialize event '%s'", event.getType()), e);
+      ChatsLogger.warn(String.format("Unable to serialize event '%s'", type), e);
       return Optional.empty();
     }
   }
@@ -163,11 +182,25 @@ public class EventDispatcherRabbitMq implements EventDispatcher {
             channel().basicPublish(EXCHANGE, "", properties, body);
           } catch (Exception e) {
             drop("the broker refused it: " + e.getMessage());
+            return;
           }
+          resyncIfEventsLost();
         });
   }
 
+  // users on every instance may have missed a dropped event: their clients reload on resync
+  private void resyncIfEventsLost() {
+    if (!eventsLost.getAndSet(false)) return;
+    try {
+      channel().basicPublish(EXCHANGE, "", RESYNC, new byte[0]);
+      ChatsLogger.info("Events were dropped, asking every instance to resync its clients");
+    } catch (Exception e) {
+      eventsLost.set(true);
+    }
+  }
+
   private void drop(String reason) {
+    eventsLost.set(true);
     long count = dropped.incrementAndGet();
     if (count % 1_000 == 1)
       ChatsLogger.warn(String.format("Event dropped, %s (%d dropped so far)", reason, count));

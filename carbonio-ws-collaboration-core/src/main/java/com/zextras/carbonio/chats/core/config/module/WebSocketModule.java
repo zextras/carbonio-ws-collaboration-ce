@@ -5,9 +5,15 @@
 package com.zextras.carbonio.chats.core.config.module;
 
 import com.google.inject.AbstractModule;
-import com.zextras.carbonio.chats.core.web.socket.EventWebSocketSessions;
+import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
+import com.zextras.carbonio.chats.core.infrastructure.websocket.SessionPingManager;
+import com.zextras.carbonio.chats.core.service.presence.PresenceBroadcaster;
+import com.zextras.carbonio.chats.core.service.presence.WsPresenceBootCleaner;
+import com.zextras.carbonio.chats.core.service.presence.WsPresenceJanitorService;
+import com.zextras.carbonio.chats.core.service.presence.WsPresenceManager;
 import com.zextras.carbonio.chats.core.web.socket.EventsWebSocketManager;
-import com.zextras.carbonio.chats.core.web.socket.SessionPingManager;
+import com.zextras.carbonio.chats.core.web.socket.action.WsActionRouter;
+import com.zextras.carbonio.chats.core.web.socket.action.impl.TypingHandler;
 import com.zextras.carbonio.chats.core.web.socket.impl.EventsWebSocketManagerImpl;
 import com.zextras.carbonio.chats.core.web.socket.versioning.WebsocketVersionMigrator;
 
@@ -19,6 +25,13 @@ public class WebSocketModule extends AbstractModule {
     bind(EventWebSocketSessions.class);
     bind(SessionPingManager.class);
     bind(WebsocketVersionMigrator.class);
+
+    bind(WsActionRouter.class);
+    bind(TypingHandler.class);
+    bind(PresenceBroadcaster.class);
+    bind(WsPresenceManager.class);
+    bind(WsPresenceBootCleaner.class);
+    bind(WsPresenceJanitorService.class);
   }
 
   protected Class<? extends EventsWebSocketManager> eventsWebSocketManager() {

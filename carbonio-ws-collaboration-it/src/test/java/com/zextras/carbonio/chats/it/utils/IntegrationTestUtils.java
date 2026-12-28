@@ -6,17 +6,21 @@ package com.zextras.carbonio.chats.it.utils;
 
 import com.google.inject.Inject;
 import com.zextras.carbonio.chats.core.data.entity.FileMetadata;
+import com.zextras.carbonio.chats.core.data.entity.Message;
 import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.RoomUserSettings;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
 import com.zextras.carbonio.chats.core.data.entity.SubscriptionId;
 import com.zextras.carbonio.chats.core.data.entity.User;
 import com.zextras.carbonio.chats.core.data.type.FileMetadataType;
+import com.zextras.carbonio.chats.core.data.type.RoomType;
 import com.zextras.carbonio.chats.core.repository.FileMetadataRepository;
+import com.zextras.carbonio.chats.core.repository.MessageRepository;
 import com.zextras.carbonio.chats.core.repository.RoomRepository;
 import com.zextras.carbonio.chats.core.repository.RoomUserSettingsRepository;
 import com.zextras.carbonio.chats.core.repository.UserRepository;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
+import io.ebean.Database;
 import jakarta.annotation.Nullable;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -31,17 +35,23 @@ public class IntegrationTestUtils {
   private final FileMetadataRepository fileMetadataRepository;
   private final UserRepository userRepository;
   private final RoomUserSettingsRepository roomUserSettingsRepository;
+  private final MessageRepository messageRepository;
+  private final Database database;
 
   @Inject
   public IntegrationTestUtils(
       RoomRepository roomRepository,
       FileMetadataRepository fileMetadataRepository,
       UserRepository userRepository,
-      RoomUserSettingsRepository roomUserSettingsRepository) {
+      RoomUserSettingsRepository roomUserSettingsRepository,
+      MessageRepository messageRepository,
+      Database database) {
     this.roomRepository = roomRepository;
     this.fileMetadataRepository = fileMetadataRepository;
     this.userRepository = userRepository;
     this.roomUserSettingsRepository = roomUserSettingsRepository;
+    this.messageRepository = messageRepository;
+    this.database = database;
   }
 
   public Room generateAndSaveRoom(
@@ -81,7 +91,7 @@ public class IntegrationTestUtils {
     room.id(id.toString())
         .name(name)
         .description(description)
-        .type(type)
+        .type(RoomType.valueOf(type.name()))
         .subscriptions(
             usersIds.stream()
                 .map(
@@ -89,8 +99,7 @@ public class IntegrationTestUtils {
                         Subscription.create()
                             .id(new SubscriptionId(room.getId(), userId.toString()))
                             .userId(userId.toString())
-                            .room(room)
-                            .joinedAt(OffsetDateTime.now()))
+                            .room(room))
                 .collect(Collectors.toList()));
     ownerIds.forEach(
         ownerId ->
@@ -115,7 +124,11 @@ public class IntegrationTestUtils {
 
   public Room generateAndSaveRoom(UUID roomId, RoomTypeDto type, List<RoomMemberField> members) {
     return generateAndSaveRoom(
-        Room.create().id(roomId.toString()).name("name").description("description").type(type),
+        Room.create()
+            .id(roomId.toString())
+            .name("name")
+            .description("description")
+            .type(RoomType.valueOf(type.name())),
         members);
   }
 
@@ -131,7 +144,7 @@ public class IntegrationTestUtils {
                       .userId(member.getId().toString())
                       .room(room)
                       .owner(member.isOwner())
-                      .joinedAt(OffsetDateTime.now()));
+                      .temporary(member.isTemporary()));
 
           if (member.isMuted()) {
             room.getUserSettings()
@@ -152,6 +165,7 @@ public class IntegrationTestUtils {
     private UUID id;
     private boolean owner = false;
     private boolean muted = false;
+    private boolean temporary = false;
 
     public static RoomMemberField create() {
       return new RoomMemberField();
@@ -181,6 +195,15 @@ public class IntegrationTestUtils {
 
     public RoomMemberField muted(boolean muted) {
       this.muted = muted;
+      return this;
+    }
+
+    public boolean isTemporary() {
+      return temporary;
+    }
+
+    public RoomMemberField temporary(boolean temporary) {
+      this.temporary = temporary;
       return this;
     }
   }
@@ -261,5 +284,62 @@ public class IntegrationTestUtils {
   public RoomUserSettings setRoomUserSettings(RoomUserSettings roomUserSettings) {
     roomUserSettingsRepository.save(roomUserSettings);
     return roomUserSettings;
+  }
+
+  public Message generateAndSaveMessage(String messageId, UUID roomId, UUID senderId, String text) {
+    return messageRepository.insert(
+        Message.create()
+            .id(messageId)
+            .roomId(roomId.toString())
+            .senderId(senderId.toString())
+            .text(text));
+  }
+
+  public void setTimes(
+      String table, String idColumn, String id, OffsetDateTime at, String... columns) {
+    String assignments =
+        java.util.Arrays.stream(columns)
+            .map(column -> column + " = :at")
+            .collect(Collectors.joining(", "));
+    database
+        .sqlUpdate(
+            "UPDATE chats." + table + " SET " + assignments + " WHERE " + idColumn + " = :id")
+        .setParameter("at", at)
+        .setParameter("id", id)
+        .execute();
+  }
+
+  public java.time.Instant dbNow() {
+    return database
+        .sqlQuery("SELECT clock_timestamp() AS now")
+        .findOne()
+        .getTimestamp("now")
+        .toInstant();
+  }
+
+  public void editMessageText(String messageId, String text) {
+    database
+        .sqlUpdate(
+            "UPDATE chats.message SET text = :text, edited = true, updated_at = clock_timestamp()"
+                + " WHERE id = :id")
+        .setParameter("text", text)
+        .setParameter("id", messageId)
+        .execute();
+  }
+
+  public void setMessageTime(String messageId, OffsetDateTime at) {
+    setTimes("message", "id", messageId, at, "created_at", "updated_at");
+  }
+
+  public void setSystemEventTime(String eventId, OffsetDateTime at) {
+    setTimes("system_event", "id", eventId, at, "created_at");
+  }
+
+  public void setFileTime(String fileId, OffsetDateTime at) {
+    setTimes("file_metadata", "id", fileId, at, "created_at", "updated_at");
+  }
+
+  public Optional<Message> getMessageById(String messageId) {
+    return messageRepository.getById(messageId);
   }
 }

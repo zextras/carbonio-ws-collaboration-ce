@@ -22,13 +22,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
 import com.zextras.carbonio.chats.core.exception.VideoServerException;
-import com.zextras.carbonio.chats.core.web.socket.EventWebSocketSessions;
+import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
 import jakarta.websocket.RemoteEndpoint;
 import jakarta.websocket.Session;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -200,6 +199,27 @@ class VideoServerMonitorTest {
   }
 
   @Test
+  void eventsLostByAnInstance_whileMeetingMediaIsAllowed_broadcastsRestoredAgain() {
+    monitor.onHeartbeat("janus");
+
+    monitor.onEventsLost();
+
+    assertDoesNotThrow(() -> monitor.checkAvailability());
+    assertEquals(List.of(RESTORED, RESTORED), broadcastTypes());
+  }
+
+  @Test
+  void eventsLostByAnInstance_whileMeetingMediaIsRefused_broadcastsNothing() {
+    monitor.onHeartbeat("janus");
+    monitor.onBrokerLost();
+
+    monitor.onEventsLost();
+
+    assertThrows(VideoServerException.class, () -> monitor.checkAvailability());
+    assertEquals(List.of(RESTORED, DISCONNECTED), broadcastTypes());
+  }
+
+  @Test
   void brokerBack_keepsMeetingMediaRefused_untilTheNextHeartbeat() {
     monitor.onHeartbeat("janus");
     monitor.onBrokerLost();
@@ -221,15 +241,12 @@ class VideoServerMonitorTest {
   }
 
   @Test
-  void broadcastEvents_carryTheClockTimeAsSentDate() {
+  void broadcastEvents_carryNoSentDate() {
     monitor.onHeartbeat("janus");
     monitor.onBrokerLost();
 
-    broadcastEvents()
-        .forEach(
-            event ->
-                assertEquals(
-                    now, OffsetDateTime.parse(event.get("sentDate").asText()).toInstant()));
+    assertEquals(List.of(RESTORED, DISCONNECTED), broadcastTypes());
+    broadcastEvents().forEach(event -> assertFalse(event.has("sentDate")));
   }
 
   private RemoteEndpoint.Async openedSession() {
@@ -247,6 +264,7 @@ class VideoServerMonitorTest {
     ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
     verify(remote).sendText(json.capture());
     assertEquals(DISCONNECTED, parse(json.getValue()).get("type").asText());
+    assertFalse(parse(json.getValue()).has("sentDate"));
     assertEquals(List.of(), broadcastTypes());
   }
 

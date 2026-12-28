@@ -4,6 +4,7 @@
 
 package com.zextras.carbonio.chats.core.service.impl;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.zextras.carbonio.async.model.EventType;
@@ -16,88 +17,94 @@ import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import com.zextras.carbonio.chats.core.data.entity.Participant;
 import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
+import com.zextras.carbonio.chats.core.data.entity.SystemEvent;
 import com.zextras.carbonio.chats.core.data.type.MeetingType;
+import com.zextras.carbonio.chats.core.data.type.RoomType;
 import com.zextras.carbonio.chats.core.exception.ConflictException;
 import com.zextras.carbonio.chats.core.exception.ForbiddenException;
 import com.zextras.carbonio.chats.core.exception.NotFoundException;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
-import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
-import com.zextras.carbonio.chats.core.mapper.MeetingMapper;
+import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.core.repository.MeetingRepository;
+import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
+import com.zextras.carbonio.chats.core.repository.RoomRepository;
+import com.zextras.carbonio.chats.core.service.ChatMessageService;
 import com.zextras.carbonio.chats.core.service.MeetingService;
 import com.zextras.carbonio.chats.core.service.MembersService;
-import com.zextras.carbonio.chats.core.service.ParticipantService;
-import com.zextras.carbonio.chats.core.service.RoomService;
+import com.zextras.carbonio.chats.core.service.RoomAccess;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
-import com.zextras.carbonio.chats.model.MeetingDto;
 import com.zextras.carbonio.chats.model.MeetingTypeDto;
-import com.zextras.carbonio.chats.model.RoomDto;
-import com.zextras.carbonio.chats.model.RoomTypeDto;
+import io.ebean.annotation.Transactional;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 @Singleton
 public class MeetingServiceImpl implements MeetingService {
 
   private final MeetingRepository meetingRepository;
-  private final MeetingMapper meetingMapper;
-  protected final RoomService roomService;
+  private final RoomAccess roomAccess;
+  protected final RoomRepository roomRepository;
   protected final MembersService membersService;
-  private final ParticipantService participantService;
+  private final ParticipantRepository participantRepository;
   private final VideoServerService videoServerService;
   protected final EventDispatcher eventDispatcher;
+  private final ChatMessageService chatMessageService;
+  private final ObjectMapper objectMapper;
   protected final Clock clock;
-  private final MessageDispatcher messageDispatcher;
 
   @Inject
   public MeetingServiceImpl(
       MeetingRepository meetingRepository,
-      MeetingMapper meetingMapper,
-      RoomService roomService,
+      RoomAccess roomAccess,
+      RoomRepository roomRepository,
       MembersService membersService,
-      ParticipantService participantService,
+      ParticipantRepository participantRepository,
       VideoServerService videoServerService,
       EventDispatcher eventDispatcher,
-      Clock clock,
-      MessageDispatcher messageDispatcher) {
+      ChatMessageService chatMessageService,
+      ObjectMapper objectMapper,
+      Clock clock) {
     this.meetingRepository = meetingRepository;
-    this.meetingMapper = meetingMapper;
-    this.roomService = roomService;
+    this.roomAccess = roomAccess;
+    this.roomRepository = roomRepository;
     this.membersService = membersService;
-    this.participantService = participantService;
+    this.participantRepository = participantRepository;
     this.videoServerService = videoServerService;
     this.eventDispatcher = eventDispatcher;
+    this.chatMessageService = chatMessageService;
+    this.objectMapper = objectMapper;
     this.clock = clock;
-    this.messageDispatcher = messageDispatcher;
   }
 
   @Override
-  public MeetingDto createMeeting(
+  public Meeting createMeeting(
       UserPrincipal user,
       String name,
       MeetingTypeDto meetingTypeDto,
       UUID roomId,
       OffsetDateTime expiration) {
-    Room room = roomService.getRoomAndValidateUser(roomId, user, false);
+    Room room = roomAccess.loadForMember(roomId, user);
     validateRoomMeeting(room.getId(), room.getMeetingId());
 
     Meeting meeting = createNewMeeting(name, meetingTypeDto, roomId.toString());
-    roomService.setMeetingIntoRoom(room, meeting);
+    roomRepository.update(room.meetingId(meeting.getId()));
     eventDispatcher.sendToUserExchange(
         room.getSubscriptions().stream().map(Subscription::getUserId).toList(),
         MeetingCreated.create()
             .meetingId(UUID.fromString(meeting.getId()))
             .roomId(UUID.fromString(room.getId()))
-            .type(EventType.MEETING_CREATED)
-            .sentDate(OffsetDateTime.now(clock)));
+            .createdAt(meeting.getCreatedAt())
+            .type(EventType.MEETING_CREATED));
 
-    return meetingMapper.ent2dto(meeting);
+    return meeting;
   }
 
   private void validateRoomMeeting(String roomId, String meetingId) {
@@ -118,66 +125,89 @@ public class MeetingServiceImpl implements MeetingService {
   }
 
   @Override
-  public MeetingDto startMeeting(UserPrincipal user, UUID meetingId) {
+  public Meeting startMeeting(UserPrincipal user, UUID meetingId) {
     Meeting meeting = validateMeeting(meetingId);
-    RoomDto room = roomService.getRoomById(UUID.fromString(meeting.getRoomId()), user);
+    Room room = roomAccess.loadForMember(UUID.fromString(meeting.getRoomId()), user);
     if (Boolean.TRUE.equals(meeting.getActive())) {
-      return meetingMapper.ent2dto(meeting);
+      return meeting;
     }
 
     Meeting updatedMeeting = activateMeeting(meeting);
 
     notifyMeetingStarted(user, room, updatedMeeting);
 
-    return meetingMapper.ent2dto(updatedMeeting);
+    return updatedMeeting;
   }
 
   @Override
-  public MeetingDto stopMeeting(UserPrincipal user, UUID meetingId) {
+  public Meeting stopMeeting(UserPrincipal user, UUID meetingId) {
     Meeting meeting = validateMeeting(meetingId);
     OffsetDateTime startedAt = meeting.getStartedAt();
 
     Meeting updatedMeeting = deactivateMeeting(user.getId(), meeting);
     List<String> extraReceivers = meetingStoppedExtraReceivers(meeting);
 
-    roomService
-        .getRoom(UUID.fromString(updatedMeeting.getRoomId()))
+    roomRepository
+        .getById(updatedMeeting.getRoomId())
         .ifPresent(
             room -> {
-              notifyMeetingStopped(updatedMeeting, room, extraReceivers);
-              notifyMeetingStoppedForOneToOneMeeting(room, user.getId(), startedAt);
+              Optional<EndedLine> endedLine = Optional.empty();
+              if (RoomType.ONE_TO_ONE.equals(room.getType()) && startedAt != null) {
+                endedLine =
+                    insertMeetingEndedEvent(
+                        room.getId(), user.getId(), updatedMeeting.getId(), startedAt);
+              }
+              notifyMeetingStopped(updatedMeeting, room, extraReceivers, user.getUUID(), endedLine);
               cleanUpRoomMembers(room);
             });
 
-    return meetingMapper.ent2dto(updatedMeeting);
+    return updatedMeeting;
   }
 
   @Override
   public void declineMeeting(UUID meetingId, UserPrincipal currentUser) {
     Meeting meeting = validateMeeting(meetingId);
-    Room room =
-        roomService.getRoomAndValidateUser(
-            UUID.fromString(meeting.getRoomId()), currentUser, false);
+    Room room = roomAccess.loadForMember(UUID.fromString(meeting.getRoomId()), currentUser);
+
+    Optional<SystemEvent> systemEvent = Optional.empty();
+    if (RoomType.ONE_TO_ONE.equals(room.getType())) {
+      systemEvent =
+          insertMeetingSystemEvent(
+              meeting.getRoomId(),
+              "MEETING_DECLINED",
+              currentUser.getId(),
+              Map.of("declinedBy", currentUser.getId(), "meetingId", meeting.getId()));
+    }
+
     eventDispatcher.sendToUserExchange(
-        meeting.getParticipants().stream().map(Participant::getUserId).distinct().toList(),
+        Stream.of(
+                meeting.getParticipants().stream().map(Participant::getUserId),
+                systemEvent.isPresent()
+                    ? room.getSubscriptions().stream().map(Subscription::getUserId)
+                    : Stream.<String>empty(),
+                Stream.of(currentUser.getId()))
+            .flatMap(Function.identity())
+            .distinct()
+            .toList(),
         MeetingDeclined.create()
             .meetingId(UUID.fromString(meeting.getId()))
-            .userId(UUID.fromString(currentUser.getId()))
-            .type(EventType.MEETING_DECLINED)
-            .sentDate(OffsetDateTime.now()));
-    messageDispatcher.sendMeetingDeclined(meeting.getRoomId(), currentUser.getId());
+            .userId(currentUser.getUUID())
+            .systemEventId(systemEvent.map(SystemEvent::getId).orElse(null))
+            .systemEventCreatedAt(systemEvent.map(SystemEvent::getCreatedAt).orElse(null))
+            .type(EventType.MEETING_DECLINED));
     afterMeetingDeclined(currentUser, room);
 
-    if (room.getType() == RoomTypeDto.ONE_TO_ONE && meeting.getParticipants().size() == 1) {
+    if (RoomType.ONE_TO_ONE.equals(room.getType()) && meeting.getParticipants().size() == 1) {
       Meeting updatedMeeting = deactivateMeeting(currentUser.getId(), meeting);
-      notifyMeetingStopped(updatedMeeting, room, List.of());
+      notifyMeetingStopped(
+          updatedMeeting, room, List.of(), currentUser.getUUID(), Optional.empty());
     }
   }
 
   private void cleanUpRoomMembers(Room room) {
     List<Subscription> subscriptions = room.getSubscriptions();
 
-    if (RoomTypeDto.TEMPORARY.equals(room.getType())) {
+    if (RoomType.TEMPORARY.equals(room.getType())) {
       subscriptions.stream()
           .filter(member -> !member.isOwner())
           .forEach(member -> membersService.deleteRoomMember(member.getUserId(), room));
@@ -196,21 +226,30 @@ public class MeetingServiceImpl implements MeetingService {
 
   private Meeting activateMeeting(Meeting meeting) {
     videoServerService.startMeeting(meeting.getId());
-    meeting.active(true).startedAt(OffsetDateTime.now(clock));
-    return meetingRepository.update(meeting);
+    return meetingRepository.markStarted(meeting);
   }
 
   private Meeting deactivateMeeting(String userId, Meeting meeting) {
     beforeMeetingStopped(userId, meeting);
     videoServerService.stopMeeting(meeting.getId());
-    participantService.clear(UUID.fromString(meeting.getId()));
+    participantRepository.clear(meeting.getId());
     meeting.active(false).participants(List.of()).startedAt(null);
     return meetingRepository.update(meeting);
   }
 
-  private void notifyMeetingStarted(UserPrincipal user, RoomDto room, Meeting updatedMeeting) {
+  private void notifyMeetingStarted(UserPrincipal user, Room room, Meeting updatedMeeting) {
     List<String> allReceivers =
-        room.getMembers().stream().map(m -> m.getUserId().toString()).toList();
+        room.getSubscriptions().stream().map(Subscription::getUserId).toList();
+
+    Optional<SystemEvent> systemEvent = Optional.empty();
+    if (RoomType.ONE_TO_ONE.equals(room.getType())) {
+      systemEvent =
+          insertMeetingSystemEvent(
+              updatedMeeting.getRoomId(),
+              "MEETING_STARTED",
+              user.getId(),
+              Map.of("startedBy", user.getId(), "meetingId", updatedMeeting.getId()));
+    }
 
     eventDispatcher.sendToUserExchange(
         allReceivers,
@@ -218,21 +257,19 @@ public class MeetingServiceImpl implements MeetingService {
             .meetingId(UUID.fromString(updatedMeeting.getId()))
             .starterUser(user.getUUID())
             .startedAt(updatedMeeting.getStartedAt())
-            .type(EventType.MEETING_STARTED)
-            .sentDate(OffsetDateTime.now(clock)));
+            .systemEventId(systemEvent.map(SystemEvent::getId).orElse(null))
+            .systemEventCreatedAt(systemEvent.map(SystemEvent::getCreatedAt).orElse(null))
+            .type(EventType.MEETING_STARTED));
 
     afterMeetingStarted(user, room, allReceivers);
-    notifyMeetingStartedForOneToOneMeeting(user, room);
-  }
-
-  private void notifyMeetingStartedForOneToOneMeeting(UserPrincipal user, RoomDto room) {
-    if (RoomTypeDto.ONE_TO_ONE.equals(room.getType())) {
-      messageDispatcher.sendMeetingStarted(room.getId().toString(), user.getId());
-    }
   }
 
   private void notifyMeetingStopped(
-      Meeting updatedMeeting, Room room, List<String> extraReceivers) {
+      Meeting updatedMeeting,
+      Room room,
+      List<String> extraReceivers,
+      UUID endedBy,
+      Optional<EndedLine> endedLine) {
     List<String> receivers =
         extraReceivers.isEmpty()
             ? room.getSubscriptions().stream().map(Subscription::getUserId).toList()
@@ -245,28 +282,76 @@ public class MeetingServiceImpl implements MeetingService {
         receivers,
         MeetingStopped.create()
             .meetingId(UUID.fromString(updatedMeeting.getId()))
-            .type(EventType.MEETING_STOPPED)
-            .sentDate(OffsetDateTime.now(clock)));
+            .endedBy(endedBy)
+            .systemEventId(endedLine.map(l -> l.event().getId()).orElse(null))
+            .systemEventCreatedAt(endedLine.map(l -> l.event().getCreatedAt()).orElse(null))
+            .durationSec(endedLine.map(EndedLine::durationSec).orElse(null))
+            .type(EventType.MEETING_STOPPED));
   }
 
-  private void notifyMeetingStoppedForOneToOneMeeting(
-      Room room, String userId, OffsetDateTime startedAt) {
-    if (RoomTypeDto.ONE_TO_ONE.equals(room.getType()) && startedAt != null) {
-      long duration = Duration.between(startedAt, OffsetDateTime.now(clock)).toSeconds();
-      messageDispatcher.sendMeetingEnded(room.getId(), userId, startedAt, duration);
+  private record EndedLine(SystemEvent event, Long durationSec) {}
+
+  @Transactional
+  private Optional<EndedLine> insertMeetingEndedEvent(
+      String roomId, String endedBy, String meetingId, OffsetDateTime startedAt) {
+    long startedAtMillis = startedAt.toInstant().toEpochMilli();
+    Optional<SystemEvent> inserted =
+        insertMeetingSystemEvent(
+            roomId,
+            "MEETING_ENDED",
+            endedBy,
+            Map.of("endedBy", endedBy, "meetingId", meetingId, "startedAt", startedAtMillis));
+    return inserted.map(
+        event -> {
+          long durationSec =
+              Math.max(0, Duration.between(startedAt, event.getCreatedAt()).toSeconds());
+          try {
+            event.content(
+                objectMapper.writeValueAsString(
+                    Map.of(
+                        "endedBy", endedBy,
+                        "meetingId", meetingId,
+                        "startedAt", startedAtMillis,
+                        "durationSec", durationSec)));
+          } catch (Exception e) {
+            ChatsLogger.warn(
+                "Failed to serialize MEETING_ENDED system event content: " + e.getMessage());
+            return new EndedLine(event, null);
+          }
+          chatMessageService.updateSystemEvent(event);
+          return new EndedLine(event, durationSec);
+        });
+  }
+
+  private Optional<SystemEvent> insertMeetingSystemEvent(
+      String roomId, String type, String actorId, Map<String, ?> contentMap) {
+    String content;
+    try {
+      content = objectMapper.writeValueAsString(contentMap);
+    } catch (Exception e) {
+      ChatsLogger.warn("Failed to serialize " + type + " system event content: " + e.getMessage());
+      return Optional.empty();
     }
+    SystemEvent event =
+        SystemEvent.create()
+            .id(UUID.randomUUID().toString())
+            .roomId(roomId)
+            .type(type)
+            .actorId(actorId)
+            .content(content);
+    chatMessageService.insertSystemEvent(event);
+    return Optional.of(event);
   }
 
   @Override
-  public List<MeetingDto> getMeetings(UserPrincipal currentUser) {
-    List<String> roomsIds =
-        roomService.getRoomsIds(currentUser).stream().map(UUID::toString).toList();
+  public List<Meeting> getMeetings(UserPrincipal currentUser) {
+    List<String> roomsIds = roomRepository.getIdsByUserId(currentUser.getId());
     List<Meeting> meetings = meetingRepository.getByRoomsIds(roomsIds);
-    return meetingMapper.ent2dto(meetings);
+    return meetings;
   }
 
   @Override
-  public MeetingDto getMeetingById(UUID meetingId, UserPrincipal currentUser) {
+  public Meeting getMeetingById(UUID meetingId, UserPrincipal currentUser) {
     Meeting meeting = validateMeeting(meetingId);
     if (membersService
         .getSubscription(currentUser.getUUID(), UUID.fromString(meeting.getRoomId()))
@@ -276,7 +361,7 @@ public class MeetingServiceImpl implements MeetingService {
               "User '%s' hasn't access to the meeting with id '%s'",
               currentUser.getId(), meetingId));
     }
-    return meetingMapper.ent2dto(meeting);
+    return meeting;
   }
 
   @Override
@@ -290,36 +375,37 @@ public class MeetingServiceImpl implements MeetingService {
   }
 
   @Override
-  public MeetingDto getMeetingByRoomId(UUID roomId, UserPrincipal currentUser) {
-    roomService.getRoomAndValidateUser(roomId, currentUser, false);
-    return meetingMapper.ent2dto(
-        getMeetingEntityByRoomId(roomId)
-            .orElseThrow(
-                () ->
-                    new NotFoundException(
-                        String.format("Meeting of the room with id '%s' doesn't exist", roomId))));
+  public Meeting getMeetingByRoomId(UUID roomId, UserPrincipal currentUser) {
+    roomAccess.requireMember(roomId, currentUser);
+    return getMeetingEntityByRoomId(roomId)
+        .orElseThrow(
+            () ->
+                new NotFoundException(
+                    String.format("Meeting of the room with id '%s' doesn't exist", roomId)));
   }
 
   @Override
   public void deleteMeetingById(UUID meetingId, UserPrincipal currentUser) {
     Meeting meeting = validateMeeting(meetingId);
-    Room room =
-        roomService.getRoomAndValidateUser(
-            UUID.fromString(meeting.getRoomId()), currentUser, false);
+    Room room = roomAccess.loadForMember(UUID.fromString(meeting.getRoomId()), currentUser);
     deleteMeeting(currentUser.getId(), meeting, room);
   }
 
   @Override
-  public void deleteMeeting(String userId, Meeting meeting, Room room) {
+  public void releaseMeetingResources(String userId, Meeting meeting) {
     beforeMeetingStopped(userId, meeting);
     videoServerService.stopMeeting(meeting.getId());
+  }
+
+  @Override
+  public void deleteMeeting(String userId, Meeting meeting, Room room) {
+    releaseMeetingResources(userId, meeting);
     meetingRepository.delete(meeting);
     eventDispatcher.sendToUserExchange(
         room.getSubscriptions().stream().map(Subscription::getUserId).toList(),
         MeetingDeleted.create()
             .meetingId(UUID.fromString(meeting.getId()))
-            .type(EventType.MEETING_DELETED)
-            .sentDate(OffsetDateTime.now(clock)));
+            .type(EventType.MEETING_DELETED));
   }
 
   @Override
@@ -333,7 +419,7 @@ public class MeetingServiceImpl implements MeetingService {
     return List.of();
   }
 
-  protected void afterMeetingStarted(UserPrincipal user, RoomDto room, List<String> receivers) {}
+  protected void afterMeetingStarted(UserPrincipal user, Room room, List<String> receivers) {}
 
   protected void afterMeetingDeclined(UserPrincipal currentUser, Room room) {}
 

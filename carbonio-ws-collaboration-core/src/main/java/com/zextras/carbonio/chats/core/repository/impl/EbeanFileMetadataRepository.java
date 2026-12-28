@@ -39,6 +39,14 @@ public class EbeanFileMetadataRepository implements FileMetadataRepository {
   }
 
   @Override
+  public List<FileMetadata> getByIds(List<String> fileIds) {
+    if (fileIds.isEmpty()) {
+      return List.of();
+    }
+    return db.find(FileMetadata.class).where().in("id", fileIds).findList();
+  }
+
+  @Override
   public Optional<FileMetadata> find(String userId, String roomId, FileMetadataType type) {
     Query<FileMetadata> query = db.find(FileMetadata.class);
     Option.of(userId).map(p -> query.where().eq("userId", p));
@@ -211,7 +219,12 @@ public class EbeanFileMetadataRepository implements FileMetadataRepository {
 
   @Override
   public FileMetadata save(FileMetadata metadata) {
-    db.save(metadata);
+    if (db.beanState(metadata).isNew()) {
+      db.insert(metadata);
+      db.refresh(metadata);
+    } else {
+      TimedUpdate.update(db, metadata, TimedUpdate.UPDATED_AT_NOW);
+    }
     return metadata;
   }
 

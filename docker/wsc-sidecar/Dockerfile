@@ -15,7 +15,10 @@ RUN useradd -r -U carbonio-ws-collaboration
 
 # Service registration
 COPY --from=consul-template /out/consul-template /usr/local/bin/consul-template
-COPY package/carbonio-ws-collaboration-template.hcl /consul/templates/carbonio-ws-collaboration-template.hcl
+COPY package/carbonio-ws-collaboration-template.hcl /tmp/carbonio-ws-collaboration-template.hcl
+RUN mkdir -p /consul/templates && sed -e '/{{-/d' -e 's|{{ [$]service_id }}|00000000-0000-4000-8000-000000000001|' \
+      /tmp/carbonio-ws-collaboration-template.hcl > /consul/templates/carbonio-ws-collaboration-template.hcl \
+    && rm /tmp/carbonio-ws-collaboration-template.hcl
 
 # Setup files
 COPY package/service-protocol.json /etc/carbonio/ws-collaboration/service-discover/

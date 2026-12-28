@@ -24,6 +24,7 @@ import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
 import com.zextras.carbonio.chats.core.data.model.StaleParticipant;
 import com.zextras.carbonio.chats.core.data.type.JoinStatus;
+import com.zextras.carbonio.chats.core.data.type.RoomType;
 import com.zextras.carbonio.chats.core.exception.BadRequestException;
 import com.zextras.carbonio.chats.core.exception.ConflictException;
 import com.zextras.carbonio.chats.core.exception.ForbiddenException;
@@ -32,6 +33,7 @@ import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
+import com.zextras.carbonio.chats.core.repository.RoomRepository;
 import com.zextras.carbonio.chats.core.service.*;
 import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
 import com.zextras.carbonio.chats.model.AudioStreamSettingsDto;
@@ -39,11 +41,9 @@ import com.zextras.carbonio.chats.model.HandStatusDto;
 import com.zextras.carbonio.chats.model.JoinSettingsDto;
 import com.zextras.carbonio.chats.model.MediaQualityRequestDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto;
-import com.zextras.carbonio.chats.model.RoomTypeDto;
 import com.zextras.carbonio.chats.model.SubscriptionUpdatesDto;
 import jakarta.annotation.Nullable;
 import jakarta.validation.constraints.NotNull;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -54,29 +54,29 @@ import java.util.UUID;
 public class ParticipantServiceImpl implements ParticipantService {
 
   private final MeetingService meetingService;
-  private final RoomService roomService;
+  private final RoomAccess roomAccess;
+  private final RoomRepository roomRepository;
   private final MembersService membersService;
   private final ParticipantRepository participantRepository;
   private final VideoServerService videoServerService;
   protected final EventDispatcher eventDispatcher;
-  private final Clock clock;
 
   @Inject
   public ParticipantServiceImpl(
       MeetingService meetingService,
-      RoomService roomService,
+      RoomAccess roomAccess,
+      RoomRepository roomRepository,
       MembersService membersService,
       ParticipantRepository participantRepository,
       VideoServerService videoServerService,
-      EventDispatcher eventDispatcher,
-      Clock clock) {
+      EventDispatcher eventDispatcher) {
     this.meetingService = meetingService;
-    this.roomService = roomService;
+    this.roomAccess = roomAccess;
+    this.roomRepository = roomRepository;
     this.membersService = membersService;
     this.participantRepository = participantRepository;
     this.videoServerService = videoServerService;
     this.eventDispatcher = eventDispatcher;
-    this.clock = clock;
   }
 
   @Override
@@ -105,8 +105,8 @@ public class ParticipantServiceImpl implements ParticipantService {
 
   // Validates and retrieves the associated room
   protected Room validateMeetingRoom(Meeting meeting) {
-    return roomService
-        .getRoom(UUID.fromString(meeting.getRoomId()))
+    return roomRepository
+        .getById(meeting.getRoomId())
         .orElseThrow(
             () -> new NotFoundException(String.format("Room '%s' not found", meeting.getRoomId())));
   }
@@ -122,13 +122,14 @@ public class ParticipantServiceImpl implements ParticipantService {
       throw new ConflictException("User is already inserted into the meeting");
     } else {
       destroyMeetingParticipantClashed(meeting, participant, currentUser, room);
-      addMeetingParticipant(meeting, joinSettingsDto, currentUser, room);
+      addVideoServerParticipant(meeting, joinSettingsDto, currentUser);
       participantRepository.update(
           participant
               .audioStreamOn(false)
               .videoStreamOn(false)
               .screenStreamOn(false)
               .queueId(currentUser.getQueueId().toString()));
+      notifyParticipantJoined(meeting, currentUser, room, participant.getCreatedAt());
     }
     return JoinStatus.ACCEPTED;
   }
@@ -163,12 +164,12 @@ public class ParticipantServiceImpl implements ParticipantService {
   protected JoinStatus joinMeetingParticipant(
       Meeting meeting, UserPrincipal currentUser, Room room, JoinSettingsDto joinSettingsDto) {
     if (participantRepository.getById(meeting.getId(), currentUser.getId()).isEmpty()) {
-      addMeetingParticipant(meeting, joinSettingsDto, currentUser, room);
+      addVideoServerParticipant(meeting, joinSettingsDto, currentUser);
       Participant participant =
-          Participant.create(meeting, currentUser.getId())
-              .queueId(currentUser.getQueueId().toString())
-              .createdAt(OffsetDateTime.now(clock));
-      participantRepository.insert(participant);
+          participantRepository.insert(
+              Participant.create(meeting, currentUser.getId())
+                  .queueId(currentUser.getQueueId().toString()));
+      notifyParticipantJoined(meeting, currentUser, room, participant.getCreatedAt());
     }
     return JoinStatus.ACCEPTED;
   }
@@ -186,21 +187,25 @@ public class ParticipantServiceImpl implements ParticipantService {
     return joinMeetingParticipant(meeting, currentUser, room, joinSettingsDto);
   }
 
-  private void addMeetingParticipant(
-      Meeting meeting, JoinSettingsDto joinSettingsDto, UserPrincipal currentUser, Room room) {
+  private void addVideoServerParticipant(
+      Meeting meeting, JoinSettingsDto joinSettingsDto, UserPrincipal currentUser) {
     videoServerService.addMeetingParticipant(
         currentUser.getId(),
         currentUser.getQueueId().toString(),
         meeting.getId(),
         joinSettingsDto.isVideoStreamEnabled(),
         joinSettingsDto.isAudioStreamEnabled());
+  }
+
+  private void notifyParticipantJoined(
+      Meeting meeting, UserPrincipal currentUser, Room room, OffsetDateTime joinedAt) {
     eventDispatcher.sendToUserExchange(
         room.getSubscriptions().stream().map(Subscription::getUserId).toList(),
         MeetingParticipantJoined.create()
             .meetingId(UUID.fromString(meeting.getId()))
             .userId(currentUser.getUUID())
-            .type(EventType.MEETING_PARTICIPANT_JOINED)
-            .sentDate(OffsetDateTime.now()));
+            .joinedAt(joinedAt)
+            .type(EventType.MEETING_PARTICIPANT_JOINED));
   }
 
   private void destroyMeetingParticipantClashed(
@@ -212,15 +217,13 @@ public class ParticipantServiceImpl implements ParticipantService {
             .meetingId(UUID.fromString(meeting.getId()))
             .userId(currentUser.getUUID())
             .reason(MeetingParticipantLeftReason.LEFT)
-            .type(EventType.MEETING_PARTICIPANT_LEFT)
-            .sentDate(OffsetDateTime.now()));
+            .type(EventType.MEETING_PARTICIPANT_LEFT));
     eventDispatcher.sendToUserQueue(
         currentUser.getId(),
         participant.getQueueId(),
         MeetingParticipantClashed.create()
             .meetingId(UUID.fromString(meeting.getId()))
-            .type(EventType.MEETING_PARTICIPANT_CLASHED)
-            .sentDate(OffsetDateTime.now()));
+            .type(EventType.MEETING_PARTICIPANT_CLASHED));
   }
 
   /**
@@ -232,9 +235,7 @@ public class ParticipantServiceImpl implements ParticipantService {
   @Override
   public void removeMeetingParticipant(UUID meetingId, UserPrincipal currentUser) {
     Meeting meeting = validateMeeting(meetingId);
-    Room room =
-        roomService.getRoomAndValidateUser(
-            UUID.fromString(meeting.getRoomId()), currentUser, false);
+    Room room = roomAccess.loadForMember(UUID.fromString(meeting.getRoomId()), currentUser);
     removeMeetingParticipant(meeting, room, currentUser.getUUID());
   }
 
@@ -253,7 +254,7 @@ public class ParticipantServiceImpl implements ParticipantService {
         .forEach(
             participant ->
                 removeMeetingParticipant(
-                    participant, meeting, room, MeetingParticipantLeftReason.LEFT));
+                    participant, meeting, room, MeetingParticipantLeftReason.LEFT, null));
   }
 
   @Override
@@ -262,8 +263,8 @@ public class ParticipantServiceImpl implements ParticipantService {
         .getByQueueId(queueId.toString())
         .ifPresent(
             participant ->
-                roomService
-                    .getRoom(UUID.fromString(participant.getMeeting().getRoomId()))
+                roomRepository
+                    .getById(participant.getMeeting().getRoomId())
                     .ifPresent(
                         room ->
                             removeMeetingParticipant(
@@ -306,9 +307,8 @@ public class ParticipantServiceImpl implements ParticipantService {
   @Override
   public void kickMeetingParticipant(UUID meetingId, UUID userId, UserPrincipal currentUser) {
     Meeting meeting = validateMeeting(meetingId);
-    Room room =
-        roomService.getRoomAndValidateUser(UUID.fromString(meeting.getRoomId()), currentUser, true);
-    if (RoomTypeDto.ONE_TO_ONE.equals(room.getType())) {
+    Room room = roomAccess.loadForOwner(UUID.fromString(meeting.getRoomId()), currentUser);
+    if (RoomType.ONE_TO_ONE.equals(room.getType())) {
       throw new BadRequestException("Cannot kick a participant from a one-to-one meeting");
     }
     if (userId.equals(currentUser.getUUID())) {
@@ -324,11 +324,16 @@ public class ParticipantServiceImpl implements ParticipantService {
                     new NotFoundException(
                         String.format(
                             "User '%s' is not a participant of meeting '%s'", userId, meetingId)));
-    removeMeetingParticipant(participant, meeting, room, MeetingParticipantLeftReason.KICKED);
+    removeMeetingParticipant(
+        participant, meeting, room, MeetingParticipantLeftReason.KICKED, currentUser.getId());
   }
 
   private void removeMeetingParticipant(
-      Participant participant, Meeting meeting, Room room, MeetingParticipantLeftReason reason) {
+      Participant participant,
+      Meeting meeting,
+      Room room,
+      MeetingParticipantLeftReason reason,
+      @Nullable String removedBy) {
     videoServerService.destroyMeetingParticipant(participant.getUserId(), meeting.getId());
     participantRepository.remove(participant);
     List<Subscription> subscriptions = room.getSubscriptions();
@@ -338,25 +343,31 @@ public class ParticipantServiceImpl implements ParticipantService {
             .meetingId(UUID.fromString(meeting.getId()))
             .userId(UUID.fromString(participant.getUserId()))
             .reason(reason)
-            .type(EventType.MEETING_PARTICIPANT_LEFT)
-            .sentDate(OffsetDateTime.now()));
+            .type(EventType.MEETING_PARTICIPANT_LEFT));
     if (participantRepository.getByMeetingId(meeting.getId()).isEmpty()) {
       meetingService.stopMeeting(
           UserPrincipal.create(UUID.fromString(participant.getUserId())),
           UUID.fromString(meeting.getId()));
     }
-    cleanupTemporaryMember(participant, room, subscriptions);
+    cleanupTemporaryMember(participant, room, subscriptions, removedBy);
   }
 
   private void cleanupTemporaryMember(
-      Participant participant, Room room, List<Subscription> subscriptions) {
+      Participant participant,
+      Room room,
+      List<Subscription> subscriptions,
+      @Nullable String removedBy) {
     subscriptions.stream()
         .filter(s -> s.getUserId().equals(participant.getUserId()))
         .findFirst()
         .ifPresent(
             s -> {
               if (s.isTemporary()) {
-                membersService.deleteRoomMember(s.getUserId(), room);
+                if (removedBy == null) {
+                  membersService.deleteRoomMember(s.getUserId(), room);
+                } else {
+                  membersService.deleteRoomMember(s.getUserId(), room, removedBy);
+                }
               }
             });
   }
@@ -383,8 +394,7 @@ public class ParticipantServiceImpl implements ParticipantService {
                     .userId(UUID.fromString(currentUser.getId()))
                     .mediaType(MediaType.VIDEO)
                     .active(false)
-                    .type(EventType.MEETING_MEDIA_STREAM_CHANGED)
-                    .sentDate(OffsetDateTime.now()));
+                    .type(EventType.MEETING_MEDIA_STREAM_CHANGED));
           }
         }
         break;
@@ -401,8 +411,7 @@ public class ParticipantServiceImpl implements ParticipantService {
                     .userId(UUID.fromString(currentUser.getId()))
                     .mediaType(MediaType.SCREEN)
                     .active(false)
-                    .type(EventType.MEETING_MEDIA_STREAM_CHANGED)
-                    .sentDate(OffsetDateTime.now()));
+                    .type(EventType.MEETING_MEDIA_STREAM_CHANGED));
           }
         }
         break;
@@ -438,8 +447,7 @@ public class ParticipantServiceImpl implements ParticipantService {
                           .userId(UUID.fromString(targetUserId))
                           .moderatorId(currentUser.getUUID())
                           .active(enabled)
-                          .type(EventType.MEETING_AUDIO_STREAM_CHANGED)
-                          .sentDate(OffsetDateTime.now())),
+                          .type(EventType.MEETING_AUDIO_STREAM_CHANGED)),
               () ->
                   eventDispatcher.sendToUserExchange(
                       meeting.getParticipants().stream()
@@ -450,8 +458,7 @@ public class ParticipantServiceImpl implements ParticipantService {
                           .meetingId(meetingId)
                           .userId(currentUser.getUUID())
                           .active(enabled)
-                          .type(EventType.MEETING_AUDIO_STREAM_CHANGED)
-                          .sentDate(OffsetDateTime.now())));
+                          .type(EventType.MEETING_AUDIO_STREAM_CHANGED)));
     }
   }
 
@@ -471,7 +478,7 @@ public class ParticipantServiceImpl implements ParticipantService {
             String.format(
                 "User '%s' cannot perform this action for user '%s'", currentUser.getId(), userId));
       }
-      roomService.getRoomAndValidateUser(UUID.fromString(meeting.getRoomId()), currentUser, true);
+      roomAccess.requireOwner(UUID.fromString(meeting.getRoomId()), currentUser);
       validateMeetingParticipant(currentUser.getId(), meeting);
     }
   }
@@ -541,8 +548,7 @@ public class ParticipantServiceImpl implements ParticipantService {
             .changedAt(changedAt)
             .maxUplinkTier(maxUplinkTier)
             .maxHardwareTier(maxHardwareTier)
-            .type(EventType.MEETING_PARTICIPANT_UPLINK_STATUS_CHANGED)
-            .sentDate(OffsetDateTime.now());
+            .type(EventType.MEETING_PARTICIPANT_UPLINK_STATUS_CHANGED);
 
     ChatsLogger.debug(
         String.format(
@@ -618,8 +624,7 @@ public class ParticipantServiceImpl implements ParticipantService {
     boolean handShouldBeRaised = handStatusDto.isRaised();
 
     if (handCurrentlyRaised != handShouldBeRaised) {
-      OffsetDateTime dateTime = handShouldBeRaised ? OffsetDateTime.now(clock) : null;
-      participantRepository.update(participant.handRaisedAt(dateTime));
+      participantRepository.setHandRaised(participant, handShouldBeRaised);
       List<Participant> participantsWithHandRaised =
           participantRepository.getHandRaisedByMeetingId(meetingId.toString());
       if (handShouldBeRaised) {
@@ -629,9 +634,8 @@ public class ParticipantServiceImpl implements ParticipantService {
                 .meetingId(meetingId)
                 .userId(currentUser.getUUID())
                 .raised(handStatusDto.isRaised())
-                .handRaisedAt(dateTime)
-                .type(EventType.MEETING_PARTICIPANT_HAND_RAISED)
-                .sentDate(OffsetDateTime.now()));
+                .handRaisedAt(participant.getHandRaisedAt())
+                .type(EventType.MEETING_PARTICIPANT_HAND_RAISED));
       } else {
         Optional.ofNullable(handStatusDto.getUserToModerate())
             .ifPresentOrElse(
@@ -646,8 +650,7 @@ public class ParticipantServiceImpl implements ParticipantService {
                             .userId(UUID.fromString(targetUserId))
                             .moderatorId(currentUser.getUUID())
                             .raised(handStatusDto.isRaised())
-                            .type(EventType.MEETING_PARTICIPANT_HAND_RAISED)
-                            .sentDate(OffsetDateTime.now())),
+                            .type(EventType.MEETING_PARTICIPANT_HAND_RAISED)),
                 () ->
                     eventDispatcher.sendToUserExchange(
                         meeting.getParticipants().stream()
@@ -658,8 +661,7 @@ public class ParticipantServiceImpl implements ParticipantService {
                             .meetingId(meetingId)
                             .userId(currentUser.getUUID())
                             .raised(handStatusDto.isRaised())
-                            .type(EventType.MEETING_PARTICIPANT_HAND_RAISED)
-                            .sentDate(OffsetDateTime.now())));
+                            .type(EventType.MEETING_PARTICIPANT_HAND_RAISED)));
       }
       eventDispatcher.sendToUserExchange(
           meeting.getParticipants().stream().map(Participant::getUserId).distinct().toList(),
@@ -670,8 +672,7 @@ public class ParticipantServiceImpl implements ParticipantService {
                       .map(Participant::getUserId)
                       .map(UUID::fromString)
                       .toList())
-              .type(EventType.MEETING_PARTICIPANT_HAND_RAISED_LIST)
-              .sentDate(OffsetDateTime.now()));
+              .type(EventType.MEETING_PARTICIPANT_HAND_RAISED_LIST));
     }
   }
 
