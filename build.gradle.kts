@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-val revision = "2.0.0"
+val revision = "2.0.1"
 val isProd = providers.gradleProperty("prod").isPresent
 
 allprojects {

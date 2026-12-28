@@ -1,3 +1,9 @@
+## [2.0.1](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v2.0.0...v2.0.1) (2026-12-28)
+
+### Bug Fixes
+
+* [CO-5074] keep non-Latin attachment names on download ([#364](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/364)) ([1f900f9](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/1f900f9302d7742a20c5e19be687269815a87b37))
+
 ## [2.0.0](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v1.16.9...v2.0.0) (2026-12-28)
 
 ### ⚠ BREAKING CHANGES
