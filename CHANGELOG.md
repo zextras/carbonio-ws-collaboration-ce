@@ -1,3 +1,9 @@
+## [2.1.0](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v2.0.2...v2.1.0) (2026-12-29)
+
+### Features
+
+* [CO-5084] instrument chats, attachments and meetings with Micrometer ([#367](https://github.com/zextras/carbonio-ws-collaboration-ce/issues/367)) ([f5cac97](https://github.com/zextras/carbonio-ws-collaboration-ce/commit/f5cac9791805d63821124f9f26c803cdf7730149))
+
 ## [2.0.2](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v2.0.1...v2.0.2) (2026-12-28)
 
 ## [2.0.1](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v2.0.0...v2.0.1) (2026-12-28)
