@@ -4,6 +4,7 @@
 
 package com.zextras.carbonio.chats.it.web.socket;
 
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -30,8 +31,10 @@ import com.zextras.carbonio.chats.it.extensions.RabbitMqExtension;
 import com.zextras.carbonio.chats.it.tools.RabbitMqBroker;
 import jakarta.websocket.RemoteEndpoint;
 import jakarta.websocket.Session;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
@@ -106,6 +109,27 @@ class EventListenerRecoveryIT {
     listener.stop();
   }
 
+  private List<String> consumedUserEventQueues() throws Exception {
+    return broker
+        .rabbitmqctl("list_queues", "--quiet", "--no-table-headers", "name", "consumers")
+        .lines()
+        .map(line -> line.strip().split("\\s+"))
+        .filter(queue -> queue[0].startsWith("amq.gen-") && !"0".equals(queue[1]))
+        .map(queue -> queue[0])
+        .toList();
+  }
+
+  private void awaitResubscribed(String deleted) throws Exception {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(30),
+        () -> {
+          List<String> queues = consumedUserEventQueues();
+          while (queues.size() != 1 || queues.contains(deleted)) {
+            queues = consumedUserEventQueues();
+          }
+        });
+  }
+
   private void awaitDelivered(int count) throws InterruptedException {
     assertTrue(delivered.tryAcquire(count, 30, TimeUnit.SECONDS));
   }
@@ -167,5 +191,24 @@ class EventListenerRecoveryIT {
 
     awaitDelivered(1);
     verify(remote).sendText(json);
+  }
+
+  @Test
+  void afterTheBrokerDeletesTheQueue_eachEventFlowsOnceAgain_evenAfterAReconnect()
+      throws Exception {
+    String deleted = consumedUserEventQueues().getFirst();
+
+    broker.rabbitmqctl("delete_queue", deleted);
+
+    awaitResubscribed(deleted);
+    dispatcher.sendToUserExchange(USER_A, EVENT);
+    awaitDelivered(1);
+    verify(remote).sendText(json);
+
+    reconnectEverything();
+
+    dispatcher.sendToUserExchange(USER_A, EVENT);
+    awaitDelivered(1);
+    verify(remote, times(2)).sendText(json);
   }
 }
