@@ -26,6 +26,7 @@ import com.zextras.carbonio.chats.core.exception.NotFoundException;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
+import com.zextras.carbonio.chats.core.metrics.ChatsMetrics;
 import com.zextras.carbonio.chats.core.repository.MeetingRepository;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
 import com.zextras.carbonio.chats.core.repository.RoomRepository;
@@ -59,6 +60,7 @@ public class MeetingServiceImpl implements MeetingService {
   private final ChatMessageService chatMessageService;
   private final ObjectMapper objectMapper;
   protected final Clock clock;
+  private final ChatsMetrics chatsMetrics;
 
   @Inject
   public MeetingServiceImpl(
@@ -71,7 +73,8 @@ public class MeetingServiceImpl implements MeetingService {
       EventDispatcher eventDispatcher,
       ChatMessageService chatMessageService,
       ObjectMapper objectMapper,
-      Clock clock) {
+      Clock clock,
+      ChatsMetrics chatsMetrics) {
     this.meetingRepository = meetingRepository;
     this.roomAccess = roomAccess;
     this.roomRepository = roomRepository;
@@ -82,6 +85,7 @@ public class MeetingServiceImpl implements MeetingService {
     this.chatMessageService = chatMessageService;
     this.objectMapper = objectMapper;
     this.clock = clock;
+    this.chatsMetrics = chatsMetrics;
   }
 
   @Override
@@ -132,7 +136,12 @@ public class MeetingServiceImpl implements MeetingService {
       return meeting;
     }
 
-    Meeting updatedMeeting = activateMeeting(meeting);
+    Optional<Meeting> activated = activateMeeting(meeting);
+    if (activated.isEmpty()) {
+      return meeting;
+    }
+    Meeting updatedMeeting = activated.get();
+    chatsMetrics.meetingStarted(updatedMeeting.getMeetingType());
 
     notifyMeetingStarted(user, room, updatedMeeting);
 
@@ -224,17 +233,28 @@ public class MeetingServiceImpl implements MeetingService {
                 new NotFoundException(String.format("Meeting with id '%s' not found", meetingId)));
   }
 
-  private Meeting activateMeeting(Meeting meeting) {
+  private Optional<Meeting> activateMeeting(Meeting meeting) {
     videoServerService.startMeeting(meeting.getId());
     return meetingRepository.markStarted(meeting);
   }
 
   private Meeting deactivateMeeting(String userId, Meeting meeting) {
+    OffsetDateTime startedAt = meeting.getStartedAt();
     beforeMeetingStopped(userId, meeting);
     videoServerService.stopMeeting(meeting.getId());
     participantRepository.clear(meeting.getId());
+    endSession(meeting, startedAt);
     meeting.active(false).participants(List.of()).startedAt(null);
-    return meetingRepository.update(meeting);
+    return meeting;
+  }
+
+  private void endSession(Meeting meeting, OffsetDateTime startedAt) {
+    if (meetingRepository.markStopped(meeting) && startedAt != null) {
+      chatsMetrics.meetingEnded(
+          meeting.getMeetingType(),
+          wasRecorded(meeting, startedAt),
+          Duration.between(startedAt, OffsetDateTime.now(clock)));
+    }
   }
 
   private void notifyMeetingStarted(UserPrincipal user, Room room, Meeting updatedMeeting) {
@@ -393,8 +413,12 @@ public class MeetingServiceImpl implements MeetingService {
 
   @Override
   public void releaseMeetingResources(String userId, Meeting meeting) {
+    OffsetDateTime startedAt = meeting.getStartedAt();
     beforeMeetingStopped(userId, meeting);
     videoServerService.stopMeeting(meeting.getId());
+    if (Boolean.TRUE.equals(meeting.getActive())) {
+      endSession(meeting, startedAt);
+    }
   }
 
   @Override
@@ -414,6 +438,10 @@ public class MeetingServiceImpl implements MeetingService {
   }
 
   protected void beforeMeetingStopped(String userId, Meeting meeting) {}
+
+  protected boolean wasRecorded(Meeting meeting, OffsetDateTime sessionStartedAt) {
+    return false;
+  }
 
   protected List<String> meetingStoppedExtraReceivers(Meeting meeting) {
     return List.of();

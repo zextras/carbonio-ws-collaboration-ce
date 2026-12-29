@@ -14,7 +14,6 @@ import static org.mockserver.model.Parameter.param;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.rabbitmq.client.GetResponse;
 import com.zextras.carbonio.chats.api.RoomsApi;
 import com.zextras.carbonio.chats.core.data.entity.SystemEvent;
 import com.zextras.carbonio.chats.core.data.type.FileMetadataType;
@@ -34,7 +33,6 @@ import com.zextras.carbonio.chats.model.MemberToInsertDto;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
 import io.ebean.Database;
 import io.ebean.SqlRow;
-import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -345,20 +343,13 @@ class SystemLineEventsIT {
 
   private List<JsonNode> eventsUntil(String queue, String type) throws Exception {
     List<JsonNode> events = new ArrayList<>();
-    for (int i = 0; i < 50; i++) {
-      GetResponse response = userEvents.basicGet(queue, true);
-      if (response != null) {
-        JsonNode event =
-            objectMapper.readTree(new String(response.getBody(), StandardCharsets.UTF_8));
-        events.add(event);
-        if (type.equals(event.get("type").asText())) {
-          return events;
-        }
-      } else {
-        Thread.sleep(100);
+    while (true) {
+      JsonNode event = objectMapper.readTree(userEvents.next(queue).getBody());
+      events.add(event);
+      if (type.equals(event.get("type").asText())) {
+        return events;
       }
     }
-    throw new AssertionError("no " + type + " event received on " + queue);
   }
 
   @Test

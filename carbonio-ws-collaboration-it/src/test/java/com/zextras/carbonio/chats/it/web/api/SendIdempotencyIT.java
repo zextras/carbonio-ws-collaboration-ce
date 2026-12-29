@@ -14,7 +14,6 @@ import static org.mockserver.model.Parameter.param;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.rabbitmq.client.GetResponse;
 import com.zextras.carbonio.chats.api.RoomsApi;
 import com.zextras.carbonio.chats.core.data.type.FileMetadataType;
 import com.zextras.carbonio.chats.core.utils.StringFormatUtils;
@@ -31,7 +30,6 @@ import com.zextras.carbonio.chats.it.utils.MockedFiles.MockedFileType;
 import com.zextras.carbonio.chats.model.MessageDto;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
 import io.ebean.Database;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -143,15 +141,7 @@ class SendIdempotencyIT {
   }
 
   JsonNode nextEvent(String queue) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    while (System.nanoTime() < deadline) {
-      GetResponse response = userEvents.basicGet(queue, true);
-      if (response != null) {
-        return objectMapper.readTree(new String(response.getBody(), StandardCharsets.UTF_8));
-      }
-      Thread.onSpinWait();
-    }
-    throw new AssertionError("no WS event received on " + queue);
+    return objectMapper.readTree(userEvents.next(queue).getBody());
   }
 
   void assertNextEventIsTheSentinel(String queue) throws Exception {

@@ -21,12 +21,22 @@ public interface MeetingRepository {
   Meeting update(Meeting meeting);
 
   /**
-   * Activates the {@link Meeting} setting its start time to the database clock
+   * Activates the {@link Meeting} setting its start time to the database clock, only if it is not
+   * already active
    *
    * @param meeting {@link Meeting} to start
-   * @return {@link Meeting} refreshed with the stored start time
+   * @return the {@link Meeting} refreshed with the stored start time, or empty if it was already
+   *     active and nothing changed
    */
-  Meeting markStarted(Meeting meeting);
+  Optional<Meeting> markStarted(Meeting meeting);
+
+  /**
+   * Deactivates the {@link Meeting} clearing its start time, only if it is currently active
+   *
+   * @param meeting {@link Meeting} to stop
+   * @return true if this call ended the session, false if the meeting was already inactive
+   */
+  boolean markStopped(Meeting meeting);
 
   void delete(Meeting meeting);
 }

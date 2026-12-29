@@ -106,6 +106,8 @@ SPDX-License-Identifier: AGPL-3.0-only
         <com.orbitz.consul.consul-client.version>1.5.3</com.orbitz.consul.consul-client.version>
         <!-- Rabbit MQ -->
         <com.rabbitmq.amqp-client.version>5.32.0</com.rabbitmq.amqp-client.version>
+        <!-- Metrics -->
+        <io.micrometer.version>1.18.1</io.micrometer.version>
         <!-- Web Socket -->
         <jakarta.websocket-api.version>2.2.0</jakarta.websocket-api.version>
         <jakarta.el>5.0.0-M1</jakarta.el>
@@ -123,7 +125,6 @@ SPDX-License-Identifier: AGPL-3.0-only
         <org.testcontainers.junit.jupiter.version>1.21.4</org.testcontainers.junit.jupiter.version>
         <org.testcontainers.postgresql.version>1.21.4</org.testcontainers.postgresql.version>
         <org.mock-server.version>5.15.0</org.mock-server.version>
-        <org.awaitility.version>4.4.0</org.awaitility.version>
         <!-- Plugins -->
         <maven-jar-plugin.version>3.5.1</maven-jar-plugin.version>
         <maven-resources-plugin.version>3.5.0</maven-resources-plugin.version>
@@ -304,6 +305,12 @@ SPDX-License-Identifier: AGPL-3.0-only
             </dependency>
 
             <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-core</artifactId>
+                <version>${io.micrometer.version}</version>
+            </dependency>
+
+            <dependency>
                 <groupId>org.postgresql</groupId>
                 <artifactId>postgresql</artifactId>
                 <version>${org.postgresql.version}</version>
@@ -478,12 +485,6 @@ SPDX-License-Identifier: AGPL-3.0-only
                 <groupId>org.mock-server</groupId>
                 <artifactId>mockserver-netty</artifactId>
                 <version>${org.mock-server.version}</version>
-            </dependency>
-
-            <dependency>
-                <groupId>org.awaitility</groupId>
-                <artifactId>awaitility</artifactId>
-                <version>${org.awaitility.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

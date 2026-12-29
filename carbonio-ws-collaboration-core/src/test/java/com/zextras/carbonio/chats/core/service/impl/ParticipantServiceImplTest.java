@@ -38,6 +38,7 @@ import com.zextras.carbonio.chats.core.data.model.StaleParticipant;
 import com.zextras.carbonio.chats.core.data.type.JoinStatus;
 import com.zextras.carbonio.chats.core.data.type.MeetingType;
 import com.zextras.carbonio.chats.core.data.type.RoomType;
+import com.zextras.carbonio.chats.core.data.type.UserType;
 import com.zextras.carbonio.chats.core.exception.BadRequestException;
 import com.zextras.carbonio.chats.core.exception.ChatsHttpException;
 import com.zextras.carbonio.chats.core.exception.ConflictException;
@@ -46,6 +47,8 @@ import com.zextras.carbonio.chats.core.exception.NotFoundException;
 import com.zextras.carbonio.chats.core.exception.VideoServerException;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
+import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
+import com.zextras.carbonio.chats.core.metrics.ChatsMetrics;
 import com.zextras.carbonio.chats.core.repository.ParticipantRepository;
 import com.zextras.carbonio.chats.core.repository.RoomRepository;
 import com.zextras.carbonio.chats.core.service.*;
@@ -56,6 +59,8 @@ import com.zextras.carbonio.chats.model.JoinSettingsDto;
 import com.zextras.carbonio.chats.model.MediaQualityRequestDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto;
 import com.zextras.carbonio.chats.model.MediaStreamSettingsDto.TypeEnum;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.ws.rs.core.Response.Status;
 import java.time.Clock;
 import java.time.Duration;
@@ -87,6 +92,9 @@ class ParticipantServiceImplTest {
   private final VideoServerService videoServerService;
   private final EventDispatcher eventDispatcher;
   private final Clock clock;
+  private final MeterRegistry meterRegistry = new SimpleMeterRegistry();
+  private final ChatsMetrics chatsMetrics =
+      new ChatsMetrics(meterRegistry, mock(EventWebSocketSessions.class));
 
   public ParticipantServiceImplTest() {
     this.meetingService = mock(MeetingService.class);
@@ -105,7 +113,16 @@ class ParticipantServiceImplTest {
             membersService,
             participantRepository,
             videoServerService,
-            eventDispatcher);
+            eventDispatcher,
+            chatsMetrics);
+  }
+
+  private double participantsJoined(String userType) {
+    return meterRegistry
+        .get("carbonio.wsc.meetings.participants.joined")
+        .tag("user_type", userType)
+        .counter()
+        .count();
   }
 
   private UUID user1Id;
@@ -342,6 +359,62 @@ class ParticipantServiceImplTest {
           participantRepository,
           videoServerService,
           eventDispatcher);
+    }
+
+    @Test
+    @DisplayName("A new participant is counted by user type")
+    void insertMeetingParticipant_countsTheNewParticipant() {
+      when(meetingService.getMeetingEntity(permanentMeetingId))
+          .thenReturn(Optional.of(permanentMeeting));
+      when(roomRepository.getById(roomId.toString())).thenReturn(Optional.of(room));
+      when(participantRepository.insert(any(Participant.class)))
+          .thenReturn(
+              ParticipantBuilder.create(permanentMeeting, user3Id.toString())
+                  .queueId(user3Queue1)
+                  .createdAt(JOINED_AT)
+                  .build());
+      JoinSettingsDto settings =
+          JoinSettingsDto.create().audioStreamEnabled(true).videoStreamEnabled(false);
+
+      participantService.insertMeetingParticipant(
+          permanentMeetingId,
+          settings,
+          UserPrincipal.create(user3Id).queueId(user3Queue1).userType(UserType.INTERNAL));
+
+      assertEquals(1.0, participantsJoined("internal"));
+      assertEquals(0.0, participantsJoined("guest"));
+    }
+
+    @Test
+    @DisplayName("A re-join from another device and a rejected join are not counted")
+    void insertMeetingParticipant_doesNotCountClashesNorRejections() {
+      UUID newQueue = UUID.randomUUID();
+      permanentMeeting.participants(List.of(participant1Session1));
+      when(meetingService.getMeetingEntity(permanentMeetingId))
+          .thenReturn(Optional.of(permanentMeeting));
+      when(roomRepository.getById(roomId.toString())).thenReturn(Optional.of(room));
+      JoinSettingsDto settings =
+          JoinSettingsDto.create().audioStreamEnabled(true).videoStreamEnabled(false);
+
+      assertThrows(
+          ConflictException.class,
+          () ->
+              participantService.insertMeetingParticipant(
+                  permanentMeetingId,
+                  settings,
+                  UserPrincipal.create(user1Id).queueId(user1Queue1)));
+      participantService.insertMeetingParticipant(
+          permanentMeetingId, settings, UserPrincipal.create(user1Id).queueId(newQueue));
+      assertThrows(
+          ForbiddenException.class,
+          () ->
+              participantService.insertMeetingParticipant(
+                  permanentMeetingId,
+                  settings,
+                  UserPrincipal.create(user5Id).queueId(user5Queue1)));
+
+      assertEquals(0.0, participantsJoined("internal"));
+      assertEquals(0.0, participantsJoined("guest"));
     }
 
     @Test

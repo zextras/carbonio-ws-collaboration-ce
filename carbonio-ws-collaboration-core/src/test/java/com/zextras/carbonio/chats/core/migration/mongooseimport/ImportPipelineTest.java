@@ -50,11 +50,7 @@ class ImportPipelineTest {
         .anyMatch(t -> READER.equals(t.getName()) && t.isAlive());
   }
 
-  private static void awaitReaderGone() throws InterruptedException {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-    while (readerAlive() && System.nanoTime() < deadline) {
-      Thread.sleep(10);
-    }
+  private static void awaitReaderGone() {
     assertFalse(readerAlive());
   }
 
@@ -348,15 +344,15 @@ class ImportPipelineTest {
                 IllegalStateException.class,
                 () ->
                     ImportPipeline.run(
-                        List.of(room("r1")), source, new RecordingTarget(), context())));
+                        List.of(room("r1")), source, new RecordingTarget(), context(), 8, 1)));
   }
 
   @Test
   @DisplayName("The byte budget bounds the queued items")
   void budgetBoundsQueue() throws Exception {
     AtomicInteger accepted = new AtomicInteger();
-    CountDownLatch consumerEntered = new CountDownLatch(1);
-    CountDownLatch release = new CountDownLatch(1);
+    AtomicInteger acceptedWhileFirstHandled = new AtomicInteger();
+    CountDownLatch readerAtBudget = new CountDownLatch(1);
     int total = 20;
     Source source =
         new ScriptedSource() {
@@ -366,7 +362,9 @@ class ImportPipelineTest {
             sink.put(new Start(r, 0, List.of(), Map.of()));
             for (long i = 1; i <= total; i++) {
               sink.put(entry(i, 4));
-              accepted.incrementAndGet();
+              if (accepted.incrementAndGet() == 3) {
+                readerAtBudget.countDown();
+              }
             }
             sink.put(new End());
           }
@@ -375,25 +373,19 @@ class ImportPipelineTest {
         new RecordingTarget() {
           @Override
           public void handle(long m, String s, String u, ParsedRow p) throws SQLException {
-            consumerEntered.countDown();
-            try {
-              release.await();
-            } catch (InterruptedException e) {
-              Thread.currentThread().interrupt();
+            if (m == 1) {
+              try {
+                assertTrue(readerAtBudget.await(30, TimeUnit.SECONDS));
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              acceptedWhileFirstHandled.set(accepted.get());
             }
             super.handle(m, s, u, p);
           }
         };
-    Thread runner =
-        new Thread(() -> ImportPipeline.run(List.of(room("r1")), source, target, context(), 8));
-    runner.start();
-    assertTrue(consumerEntered.await(10, TimeUnit.SECONDS));
-    Thread.sleep(1500);
-    int whileBlocked = accepted.get();
-    release.countDown();
-    runner.join(TimeUnit.SECONDS.toMillis(30));
-    assertFalse(runner.isAlive());
-    assertTrue(whileBlocked >= 1 && whileBlocked <= 3, "accepted while blocked: " + whileBlocked);
+    ImportPipeline.run(List.of(room("r1")), source, target, context(), 8);
+    assertEquals(3, acceptedWhileFirstHandled.get());
     assertEquals(total, accepted.get());
     assertEquals(total + 2, target.events.size());
   }

@@ -23,6 +23,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -89,8 +90,14 @@ class PinTimeIT {
       Optional<MessagePin> pinA = pinRepository.pin(roomId.toString(), messageA, userId.toString());
       assertTrue(pinA.isPresent());
 
+      CountDownLatch pinBStarted = new CountDownLatch(1);
       Future<Optional<MessagePin>> pinB =
-          executor.submit(() -> pinRepository.pin(roomId.toString(), messageB, userId.toString()));
+          executor.submit(
+              () -> {
+                pinBStarted.countDown();
+                return pinRepository.pin(roomId.toString(), messageB, userId.toString());
+              });
+      assertTrue(pinBStarted.await(30, TimeUnit.SECONDS));
       assertTimeoutPreemptively(
           Duration.ofSeconds(30),
           () -> {

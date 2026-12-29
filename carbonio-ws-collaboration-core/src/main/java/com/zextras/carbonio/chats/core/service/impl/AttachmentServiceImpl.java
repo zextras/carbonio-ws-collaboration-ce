@@ -27,6 +27,7 @@ import com.zextras.carbonio.chats.core.infrastructure.event.mapper.TimelineItemM
 import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageReceivedBroadcaster;
 import com.zextras.carbonio.chats.core.infrastructure.storage.StoragesService;
 import com.zextras.carbonio.chats.core.logging.ChatsLogger;
+import com.zextras.carbonio.chats.core.metrics.ChatsMetrics;
 import com.zextras.carbonio.chats.core.repository.FileMetadataRepository;
 import com.zextras.carbonio.chats.core.repository.MessageRepository;
 import com.zextras.carbonio.chats.core.repository.MessageWriteRepository;
@@ -46,6 +47,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ForkJoinPool;
 import java.util.stream.Collectors;
 
 @Singleton
@@ -64,6 +67,8 @@ public class AttachmentServiceImpl implements AttachmentService {
   private final TimelineItemMapper timelineItemMapper;
   private final ObjectMapper objectMapper;
   private final PreviewClient previewClient;
+  private final ChatsMetrics chatsMetrics;
+  private final Executor previewExecutor;
 
   @Inject
   public AttachmentServiceImpl(
@@ -76,7 +81,37 @@ public class AttachmentServiceImpl implements AttachmentService {
       TimelineItemMapper timelineItemMapper,
       ObjectMapper objectMapper,
       PreviewClient previewClient,
-      AttachmentAccessValidator attachmentAccessValidator) {
+      AttachmentAccessValidator attachmentAccessValidator,
+      ChatsMetrics chatsMetrics) {
+    this(
+        fileMetadataRepository,
+        storagesService,
+        roomAccess,
+        messageWriteRepository,
+        messageRepository,
+        messageReceivedBroadcaster,
+        timelineItemMapper,
+        objectMapper,
+        previewClient,
+        attachmentAccessValidator,
+        chatsMetrics,
+        ForkJoinPool.commonPool());
+  }
+
+  AttachmentServiceImpl(
+      FileMetadataRepository fileMetadataRepository,
+      StoragesService storagesService,
+      RoomAccess roomAccess,
+      MessageWriteRepository messageWriteRepository,
+      MessageRepository messageRepository,
+      MessageReceivedBroadcaster messageReceivedBroadcaster,
+      TimelineItemMapper timelineItemMapper,
+      ObjectMapper objectMapper,
+      PreviewClient previewClient,
+      AttachmentAccessValidator attachmentAccessValidator,
+      ChatsMetrics chatsMetrics,
+      Executor previewExecutor) {
+    this.previewExecutor = previewExecutor;
     this.fileMetadataRepository = fileMetadataRepository;
     this.storagesService = storagesService;
     this.roomAccess = roomAccess;
@@ -87,6 +122,7 @@ public class AttachmentServiceImpl implements AttachmentService {
     this.objectMapper = objectMapper;
     this.previewClient = previewClient;
     this.attachmentAccessValidator = attachmentAccessValidator;
+    this.chatsMetrics = chatsMetrics;
   }
 
   @Override
@@ -97,8 +133,15 @@ public class AttachmentServiceImpl implements AttachmentService {
             .orElseThrow(
                 () -> new NotFoundException(String.format("Attachment '%s' not found", fileId)));
     attachmentAccessValidator.validate(metadata, currentUser);
+    boolean isAttachment = FileMetadataType.ATTACHMENT.equals(metadata.getType());
     return new FileContentAndMetadata(
-        storagesService.getFileStreamById(metadata.getId(), metadata.getUserId()), metadata);
+        storagesService.getFileStreamById(metadata.getId(), metadata.getUserId()),
+        metadata,
+        () -> {
+          if (isAttachment) {
+            chatsMetrics.attachmentDownloaded();
+          }
+        });
   }
 
   @Override
@@ -347,7 +390,8 @@ public class AttachmentServiceImpl implements AttachmentService {
                     + ": "
                     + e.getMessage());
           }
-        });
+        },
+        previewExecutor);
   }
 
   private Message sendAttachment(
@@ -451,6 +495,7 @@ public class AttachmentServiceImpl implements AttachmentService {
             ChatsLogger.warn(
                 "Failed to delete video preview for attachment " + fileId + ": " + e.getMessage());
           }
-        });
+        },
+        previewExecutor);
   }
 }

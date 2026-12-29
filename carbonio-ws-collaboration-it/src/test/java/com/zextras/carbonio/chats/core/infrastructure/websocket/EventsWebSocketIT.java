@@ -6,13 +6,15 @@ package com.zextras.carbonio.chats.core.infrastructure.websocket;
 
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.util.concurrent.TimeUnit.SECONDS;
-import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.ConnectionFactory;
@@ -43,6 +45,7 @@ import com.zextras.carbonio.chats.core.web.socket.impl.EventsWebSocketManagerImp
 import com.zextras.carbonio.chats.core.web.socket.versioning.WebsocketVersionMigrator;
 import com.zextras.carbonio.chats.it.annotations.ApiIntegrationTest;
 import com.zextras.carbonio.chats.it.tools.ConsulMockServer;
+import com.zextras.carbonio.chats.it.tools.UserEventQueues;
 import com.zextras.carbonio.chats.it.web.socket.WebSocketClient;
 import jakarta.servlet.DispatcherType;
 import jakarta.websocket.ClientEndpointConfig;
@@ -59,13 +62,12 @@ import java.io.IOException;
 import java.net.Socket;
 import java.net.URI;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.Callable;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Semaphore;
 import java.util.stream.Stream;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.websocket.jakarta.server.config.JakartaWebSocketServletContainerInitializer;
@@ -105,6 +107,9 @@ class EventsWebSocketIT {
       new SessionPingManager(mock(ScheduledExecutorService.class));
   private final VideoServerMonitor videoServerMonitor;
   private final ConnectionFactory connectionFactory;
+  private final UserEventQueues userEvents;
+  private final Semaphore connected = new Semaphore(0);
+  private final Semaphore disconnected = new Semaphore(0);
   private EventListener eventListener;
 
   public EventsWebSocketIT(
@@ -118,7 +123,9 @@ class EventsWebSocketIT {
       WsActionRouter wsActionRouter,
       WsPresenceManager wsPresenceManager,
       WsPresenceRepository wsPresenceRepository,
-      ConnectionFactory connectionFactory) {
+      ConnectionFactory connectionFactory,
+      UserEventQueues userEvents) {
+    this.userEvents = userEvents;
     this.authenticationService = authenticationService;
     this.eventDispatcher = eventDispatcher;
     this.sessions = sessions;
@@ -127,10 +134,34 @@ class EventsWebSocketIT {
     this.participantService = participantService;
     this.cacheVideoServerSession = cacheVideoServerSession;
     this.wsActionRouter = wsActionRouter;
-    this.wsPresenceManager = wsPresenceManager;
+    this.wsPresenceManager = spy(wsPresenceManager);
+    observePresence();
     this.wsPresenceRepository = wsPresenceRepository;
     this.connectionFactory = connectionFactory;
     this.videoServerMonitor = new VideoServerMonitor(sessions, objectMapper, Clock.systemUTC());
+  }
+
+  private void observePresence() {
+    doAnswer(
+            invocation -> {
+              try {
+                return invocation.callRealMethod();
+              } finally {
+                connected.release();
+              }
+            })
+        .when(wsPresenceManager)
+        .onConnect(any(), any());
+    doAnswer(
+            invocation -> {
+              try {
+                return invocation.callRealMethod();
+              } finally {
+                disconnected.release();
+              }
+            })
+        .when(wsPresenceManager)
+        .onDisconnect(any(), any());
   }
 
   @BeforeAll
@@ -144,7 +175,7 @@ class EventsWebSocketIT {
 
   @BeforeEach
   void setUp() throws Exception {
-    await().atMost(Duration.ofSeconds(5)).until(eventDispatcher::isAlive);
+    userEvents.awaitDispatcherAlive();
     videoServerMonitor.onHeartbeat("janus");
     eventListener =
         new EventListener(
@@ -409,19 +440,17 @@ class EventsWebSocketIT {
       try (Socket socket = new Socket("localhost", jettyServer.getURI().getPort())) {
         DataInputStream in = new DataInputStream(socket.getInputStream());
         String queueId = upgradeWithoutAnsweringPings(socket, in);
-        await().atMost(5, SECONDS).until(() -> liveSessions.get(queueId).isPresent());
-        await()
-            .atMost(5, SECONDS)
-            .until(() -> wsPresenceRepository.countOnlineByUserId(DEFAULT_USER_ID) == 1);
+        assertTrue(connected.tryAcquire(30, SECONDS));
+        assertTrue(liveSessions.get(queueId).isPresent());
+        assertEquals(1, wsPresenceRepository.countOnlineByUserId(DEFAULT_USER_ID));
 
         for (int i = 0; i <= SessionPingManager.MAX_MISSED_PONGS; i++) pingManager.tick();
 
         socket.setSoTimeout(5_000);
         in.readAllBytes();
-        await().atMost(5, SECONDS).until(() -> liveSessions.get(queueId).isEmpty());
-        await()
-            .atMost(5, SECONDS)
-            .until(() -> wsPresenceRepository.countOnlineByUserId(DEFAULT_USER_ID) == 0);
+        assertTrue(disconnected.tryAcquire(30, SECONDS));
+        assertTrue(liveSessions.get(queueId).isEmpty());
+        assertEquals(0, wsPresenceRepository.countOnlineByUserId(DEFAULT_USER_ID));
       }
     }
 
@@ -593,19 +622,16 @@ class EventsWebSocketIT {
   }
 
   private void awaitFirstMessage(WebSocketClient client) {
-    await().atMost(1, SECONDS).until(firstMessageReceived(client));
+    awaitDomainEventReceived(client, 1);
   }
 
   private void awaitDomainEventReceived(WebSocketClient client, int atEventNumber) {
-    await().atMost(1, SECONDS).until(messagesReceived(client, atEventNumber));
-  }
-
-  private Callable<Boolean> firstMessageReceived(WebSocketClient client) {
-    return messagesReceived(client, 1);
-  }
-
-  private Callable<Boolean> messagesReceived(WebSocketClient client, int eventNumber) {
-    return () -> client.getMessages().size() == eventNumber;
+    try {
+      client.awaitMessages(atEventNumber);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
   }
 
   private void shouldReceiveEventWithType(
@@ -679,14 +705,15 @@ class EventsWebSocketIT {
   private void roundTrip(WebSocketClient client) throws Exception {
     long pongs = countPongs(client);
     client.sendMessage(Ping.create().type(EventType.PING));
-    await()
-        .pollInterval(Duration.ofMillis(10))
-        .atMost(2, SECONDS)
-        .until(() -> countPongs(client) == pongs + 1);
+    client.awaitMessages(EventsWebSocketIT::isPong, pongs + 1);
+  }
+
+  private static boolean isPong(String message) {
+    return message.toLowerCase().contains("\"pong\"");
   }
 
   private static long countPongs(WebSocketClient client) {
-    return client.getMessages().stream().filter(m -> m.toLowerCase().contains("\"pong\"")).count();
+    return client.getMessages().stream().filter(EventsWebSocketIT::isPong).count();
   }
 
   private String upgradeWithoutAnsweringPings(Socket socket, DataInputStream in)

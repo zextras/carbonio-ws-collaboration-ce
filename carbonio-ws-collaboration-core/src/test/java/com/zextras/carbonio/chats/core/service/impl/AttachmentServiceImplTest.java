@@ -14,12 +14,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -51,6 +49,8 @@ import com.zextras.carbonio.chats.core.exception.StorageException;
 import com.zextras.carbonio.chats.core.infrastructure.event.mapper.TimelineItemMapper;
 import com.zextras.carbonio.chats.core.infrastructure.messaging.MessageReceivedBroadcaster;
 import com.zextras.carbonio.chats.core.infrastructure.storage.StoragesService;
+import com.zextras.carbonio.chats.core.infrastructure.websocket.EventWebSocketSessions;
+import com.zextras.carbonio.chats.core.metrics.ChatsMetrics;
 import com.zextras.carbonio.chats.core.repository.FileMetadataRepository;
 import com.zextras.carbonio.chats.core.repository.MessageRepository;
 import com.zextras.carbonio.chats.core.repository.MessageWriteRepository;
@@ -60,6 +60,12 @@ import com.zextras.carbonio.chats.core.web.security.UserPrincipal;
 import com.zextras.carbonio.chats.model.TimelineMessageDto;
 import com.zextras.carbonio.preview.sdk.PreviewClient;
 import com.zextras.carbonio.preview.sdk.Query;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import jakarta.ws.rs.WebApplicationException;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.time.OffsetDateTime;
 import java.util.Base64;
@@ -115,10 +121,19 @@ public class AttachmentServiceImplTest {
             new TimelineItemMapper(new JacksonConfig().get()),
             this.objectMapper,
             this.previewClient,
-            new AttachmentAccessValidator(roomAccess));
+            new AttachmentAccessValidator(roomAccess),
+            chatsMetrics,
+            Runnable::run);
+  }
+
+  private double downloads() {
+    return meterRegistry.get("carbonio.wsc.attachments.downloaded").counter().count();
   }
 
   private static UUID user1Id;
+  private final MeterRegistry meterRegistry = new SimpleMeterRegistry();
+  private final ChatsMetrics chatsMetrics =
+      new ChatsMetrics(meterRegistry, mock(EventWebSocketSessions.class));
   private static UUID user2Id;
   private static UUID user3Id;
   private static UUID roomId;
@@ -458,6 +473,65 @@ public class AttachmentServiceImplTest {
       verify(storagesService, times(1))
           .getFileStreamById(attachmentUuid.toString(), user1Id.toString());
       verifyNoMoreInteractions(fileMetadataRepository, roomAccess, storagesService);
+    }
+
+    private FileContentAndMetadata attachmentWithContent(
+        FileMetadataType type, InputStream stream) {
+      UUID attachmentUuid = UUID.randomUUID();
+      FileMetadata fileMetadata =
+          FileMetadataBuilder.create()
+              .id(attachmentUuid.toString())
+              .name("image1.jpg")
+              .originalSize(3L)
+              .mimeType("image/jpg")
+              .type(type)
+              .userId(user1Id.toString())
+              .roomId(roomId.toString())
+              .createdAt(OffsetDateTime.now())
+              .updatedAt(OffsetDateTime.now())
+              .build();
+      when(fileMetadataRepository.getById(attachmentUuid.toString()))
+          .thenReturn(Optional.of(fileMetadata));
+      when(storagesService.getFileStreamById(attachmentUuid.toString(), user1Id.toString()))
+          .thenReturn(stream);
+      return attachmentService.getAttachmentById(attachmentUuid, UserPrincipal.create(user2Id));
+    }
+
+    @Test
+    @DisplayName("A download is counted once its content has been written to the client")
+    void getAttachmentById_countsTheDownloadWhenTheStreamCompletes() throws Exception {
+      FileContentAndMetadata content =
+          attachmentWithContent(
+              FileMetadataType.ATTACHMENT, new ByteArrayInputStream(new byte[] {1, 2, 3}));
+
+      assertEquals(0.0, downloads());
+      content.write(new ByteArrayOutputStream());
+
+      assertEquals(1.0, downloads());
+    }
+
+    @Test
+    @DisplayName("A download that fails while streaming is not counted")
+    void getAttachmentById_doesNotCountAFailedTransfer() throws Exception {
+      InputStream failing = mock(InputStream.class);
+      when(failing.read(any(byte[].class))).thenThrow(new IOException("connection reset"));
+      FileContentAndMetadata content = attachmentWithContent(FileMetadataType.ATTACHMENT, failing);
+
+      assertThrows(WebApplicationException.class, () -> content.write(new ByteArrayOutputStream()));
+
+      assertEquals(0.0, downloads());
+    }
+
+    @Test
+    @DisplayName("A room picture streamed through the same model is not an attachment download")
+    void getAttachmentById_doesNotCountRoomPictures() throws Exception {
+      FileContentAndMetadata content =
+          attachmentWithContent(
+              FileMetadataType.ROOM_AVATAR, new ByteArrayInputStream(new byte[] {1, 2, 3}));
+
+      content.write(new ByteArrayOutputStream());
+
+      assertEquals(0.0, downloads());
     }
 
     @Test
@@ -1118,7 +1192,7 @@ public class AttachmentServiceImplTest {
       attachmentService.deleteAttachment(attachmentUuid, currentUser);
 
       ArgumentCaptor<Query> parametersCapture = ArgumentCaptor.forClass(Query.class);
-      verify(previewClient, timeout(1000)).deleteVideoPreview(parametersCapture.capture());
+      verify(previewClient).deleteVideoPreview(parametersCapture.capture());
       assertEquals(attachmentUuid.toString(), parametersCapture.getValue().getFileId());
       assertEquals(user2Id.toString(), parametersCapture.getValue().getOwnerId());
     }
@@ -1146,7 +1220,7 @@ public class AttachmentServiceImplTest {
       attachmentService.deleteAttachment(attachmentUuid, currentUser);
 
       verify(fileMetadataRepository, times(1)).delete(expectedMetadata);
-      verify(previewClient, timeout(1000)).deleteVideoPreview(any());
+      verify(previewClient).deleteVideoPreview(any());
     }
 
     @Test
@@ -1305,7 +1379,7 @@ public class AttachmentServiceImplTest {
       verify(fileMetadataRepository, times(1))
           .deleteByIds(List.of(file1Id.toString(), file2Id.toString()));
       verifyNoMoreInteractions(roomAccess, fileMetadataRepository, storagesService);
-      verify(previewClient, timeout(1000).times(2)).deleteVideoPreview(any());
+      verify(previewClient, times(2)).deleteVideoPreview(any());
       assertEquals(List.of(file1Id, file2Id), result.successIds());
       assertEquals(List.of(), result.failedIds());
     }
@@ -1444,7 +1518,7 @@ public class AttachmentServiceImplTest {
           .deleteFileList(List.of(file1Id, file2Id), user1Id.toString());
       verify(fileMetadataRepository, times(1)).deleteByIds(List.of(file1Id, file2Id));
       verifyNoMoreInteractions(storagesService, fileMetadataRepository);
-      verify(previewClient, timeout(1000).times(2)).deleteVideoPreview(any());
+      verify(previewClient, times(2)).deleteVideoPreview(any());
     }
 
     @Test
@@ -1899,8 +1973,7 @@ public class AttachmentServiceImplTest {
       attachmentService.copyVideoPreview(source, "copy-id", "copy-owner");
 
       ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
-      verify(previewClient, timeout(1000))
-          .copyVideoPreview(query.capture(), eq("copy-id"), eq("copy-owner"));
+      verify(previewClient).copyVideoPreview(query.capture(), eq("copy-id"), eq("copy-owner"));
       assertEquals(source.getId(), query.getValue().getFileId());
       assertEquals(source.getUserId(), query.getValue().getOwnerId());
     }
@@ -1910,7 +1983,7 @@ public class AttachmentServiceImplTest {
     void copyVideoPreview_notVideo_noCopy() {
       attachmentService.copyVideoPreview(source("image/png"), "copy-id", "copy-owner");
 
-      verify(previewClient, after(300).never()).copyVideoPreview(any(), any(), any());
+      verify(previewClient, never()).copyVideoPreview(any(), any(), any());
     }
 
     @Test
@@ -1922,7 +1995,7 @@ public class AttachmentServiceImplTest {
 
       assertDoesNotThrow(
           () -> attachmentService.copyVideoPreview(source("video/mp4"), "copy-id", "copy-owner"));
-      verify(previewClient, timeout(1000)).copyVideoPreview(any(), any(), any());
+      verify(previewClient).copyVideoPreview(any(), any(), any());
     }
   }
 }

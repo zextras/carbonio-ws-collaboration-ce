@@ -4,8 +4,6 @@
 
 package com.zextras.carbonio.chats.it.web.api;
 
-import static java.util.concurrent.TimeUnit.SECONDS;
-import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockserver.model.HttpRequest.request;
@@ -13,7 +11,6 @@ import static org.mockserver.model.Parameter.param;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.rabbitmq.client.GetResponse;
 import com.zextras.carbonio.chats.api.RoomsApi;
 import com.zextras.carbonio.chats.core.data.entity.FileMetadata;
 import com.zextras.carbonio.chats.core.data.entity.Message;
@@ -33,11 +30,9 @@ import com.zextras.storages.internal.pojo.Query;
 import com.zextras.storages.internal.pojo.StoragesUploadResponse;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import org.apache.http.entity.ContentType;
 import org.jboss.resteasy.mock.MockHttpResponse;
@@ -127,23 +122,13 @@ class MessageContractIT {
     return userEvents.queueFor(user.toString());
   }
 
-  private JsonNode nextEvent(String queue, String type) {
-    return await()
-        .pollDelay(Duration.ZERO)
-        .atMost(5, SECONDS)
-        .until(() -> pollEvent(queue, type), Objects::nonNull);
-  }
-
-  private JsonNode pollEvent(String queue, String type) throws Exception {
-    GetResponse response;
-    while ((response = userEvents.basicGet(queue, true)) != null) {
-      JsonNode event =
-          objectMapper.readTree(new String(response.getBody(), StandardCharsets.UTF_8));
+  private JsonNode nextEvent(String queue, String type) throws Exception {
+    while (true) {
+      JsonNode event = objectMapper.readTree(userEvents.next(queue).getBody());
       if (type.equals(event.get("type").asText())) {
         return event;
       }
     }
-    return null;
   }
 
   private String sendText(UUID room, String text) throws Exception {
