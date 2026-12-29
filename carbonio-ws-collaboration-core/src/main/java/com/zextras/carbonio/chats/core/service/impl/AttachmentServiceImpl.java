@@ -47,6 +47,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ForkJoinPool;
 import java.util.stream.Collectors;
 
 @Singleton
@@ -66,6 +68,7 @@ public class AttachmentServiceImpl implements AttachmentService {
   private final ObjectMapper objectMapper;
   private final PreviewClient previewClient;
   private final ChatsMetrics chatsMetrics;
+  private final Executor previewExecutor;
 
   @Inject
   public AttachmentServiceImpl(
@@ -80,6 +83,35 @@ public class AttachmentServiceImpl implements AttachmentService {
       PreviewClient previewClient,
       AttachmentAccessValidator attachmentAccessValidator,
       ChatsMetrics chatsMetrics) {
+    this(
+        fileMetadataRepository,
+        storagesService,
+        roomAccess,
+        messageWriteRepository,
+        messageRepository,
+        messageReceivedBroadcaster,
+        timelineItemMapper,
+        objectMapper,
+        previewClient,
+        attachmentAccessValidator,
+        chatsMetrics,
+        ForkJoinPool.commonPool());
+  }
+
+  AttachmentServiceImpl(
+      FileMetadataRepository fileMetadataRepository,
+      StoragesService storagesService,
+      RoomAccess roomAccess,
+      MessageWriteRepository messageWriteRepository,
+      MessageRepository messageRepository,
+      MessageReceivedBroadcaster messageReceivedBroadcaster,
+      TimelineItemMapper timelineItemMapper,
+      ObjectMapper objectMapper,
+      PreviewClient previewClient,
+      AttachmentAccessValidator attachmentAccessValidator,
+      ChatsMetrics chatsMetrics,
+      Executor previewExecutor) {
+    this.previewExecutor = previewExecutor;
     this.fileMetadataRepository = fileMetadataRepository;
     this.storagesService = storagesService;
     this.roomAccess = roomAccess;
@@ -358,7 +390,8 @@ public class AttachmentServiceImpl implements AttachmentService {
                     + ": "
                     + e.getMessage());
           }
-        });
+        },
+        previewExecutor);
   }
 
   private Message sendAttachment(
@@ -462,6 +495,7 @@ public class AttachmentServiceImpl implements AttachmentService {
             ChatsLogger.warn(
                 "Failed to delete video preview for attachment " + fileId + ": " + e.getMessage());
           }
-        });
+        },
+        previewExecutor);
   }
 }

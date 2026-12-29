@@ -12,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.rabbitmq.client.GetResponse;
 import com.zextras.carbonio.chats.api.AttachmentsApi;
 import com.zextras.carbonio.chats.api.InboxApi;
 import com.zextras.carbonio.chats.api.RoomsApi;
@@ -791,14 +790,7 @@ class VisibilityIT {
     }
 
     private JsonNode nextEvent(String queue) throws Exception {
-      for (int i = 0; i < 50; i++) {
-        GetResponse response = userEvents.basicGet(queue, true);
-        if (response != null) {
-          return objectMapper.readTree(new String(response.getBody(), StandardCharsets.UTF_8));
-        }
-        Thread.sleep(100);
-      }
-      throw new AssertionError("no WS event received on " + queue);
+      return objectMapper.readTree(userEvents.next(queue).getBody());
     }
 
     @Test

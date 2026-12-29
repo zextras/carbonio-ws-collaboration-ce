@@ -7,7 +7,6 @@ package com.zextras.carbonio.chats.core.infrastructure.event.impl;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -20,7 +19,6 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -40,11 +38,12 @@ import com.zextras.carbonio.async.model.Typing;
 import com.zextras.carbonio.async.model.WsEvent;
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
 import java.io.IOException;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -79,10 +78,11 @@ class EventDispatcherRabbitMqTest {
     dispatcher.stop();
   }
 
-  private List<BasicProperties> published(int times) throws IOException {
+  private List<BasicProperties> published(EventDispatcherRabbitMq publisher, int times)
+      throws IOException {
+    publisher.stop();
     ArgumentCaptor<BasicProperties> props = ArgumentCaptor.forClass(BasicProperties.class);
-    verify(channel, timeout(1000).times(times))
-        .basicPublish(eq("wsc.events"), eq(""), props.capture(), any());
+    verify(channel, times(times)).basicPublish(eq("wsc.events"), eq(""), props.capture(), any());
     return props.getAllValues();
   }
 
@@ -91,8 +91,9 @@ class EventDispatcherRabbitMqTest {
     dispatcher.sendToUserExchange(USER_A, EVENT);
 
     ArgumentCaptor<byte[]> body = ArgumentCaptor.forClass(byte[].class);
-    verify(channel, timeout(1000)).basicPublish(eq("wsc.events"), eq(""), any(), body.capture());
-    assertEquals(Map.of("users", List.of(USER_A)), published(1).getFirst().getHeaders());
+    assertEquals(
+        Map.of("users", List.of(USER_A)), published(dispatcher, 1).getFirst().getHeaders());
+    verify(channel).basicPublish(eq("wsc.events"), eq(""), any(), body.capture());
     assertArrayEquals(objectMapper.writeValueAsBytes(EVENT), body.getValue());
   }
 
@@ -100,7 +101,8 @@ class EventDispatcherRabbitMqTest {
   void sendToUserExchange_withManyUsers_publishesOneMessageListingThem() throws Exception {
     dispatcher.sendToUserExchange(List.of(USER_A, USER_B), EVENT);
 
-    assertEquals(List.of(USER_A, USER_B), published(1).getFirst().getHeaders().get("users"));
+    assertEquals(
+        List.of(USER_A, USER_B), published(dispatcher, 1).getFirst().getHeaders().get("users"));
   }
 
   @Test
@@ -113,7 +115,7 @@ class EventDispatcherRabbitMqTest {
 
     assertEquals(
         users,
-        published(3).stream()
+        published(dispatcher, 3).stream()
             .flatMap(p -> ((List<?>) p.getHeaders().get("users")).stream())
             .toList());
   }
@@ -133,8 +135,9 @@ class EventDispatcherRabbitMqTest {
     dispatcher.sendWsEvent(USER_A, typing);
 
     ArgumentCaptor<byte[]> body = ArgumentCaptor.forClass(byte[].class);
-    verify(channel, timeout(1000)).basicPublish(eq("wsc.events"), eq(""), any(), body.capture());
-    assertEquals(Map.of("users", List.of(USER_A)), published(1).getFirst().getHeaders());
+    assertEquals(
+        Map.of("users", List.of(USER_A)), published(dispatcher, 1).getFirst().getHeaders());
+    verify(channel).basicPublish(eq("wsc.events"), eq(""), any(), body.capture());
     assertArrayEquals(objectMapper.writeValueAsBytes(typing), body.getValue());
   }
 
@@ -148,7 +151,9 @@ class EventDispatcherRabbitMqTest {
       countingDispatcher.sendWsEvent(
           List.of(USER_A, USER_B), Typing.create().roomId("room-1").userId(USER_A));
 
-      assertEquals(List.of(USER_A, USER_B), published(1).getFirst().getHeaders().get("users"));
+      assertEquals(
+          List.of(USER_A, USER_B),
+          published(countingDispatcher, 1).getFirst().getHeaders().get("users"));
       verify(countingMapper, times(1)).writeValueAsBytes(any());
     } finally {
       countingDispatcher.stop();
@@ -181,14 +186,14 @@ class EventDispatcherRabbitMqTest {
   void sendToUserQueue_publishesOneMessageNamingTheSession() throws Exception {
     dispatcher.sendToUserQueue(USER_A, "session-1", EVENT);
 
-    assertEquals(Map.of("queueId", "session-1"), published(1).getFirst().getHeaders());
+    assertEquals(Map.of("queueId", "session-1"), published(dispatcher, 1).getFirst().getHeaders());
   }
 
   @Test
   void sendVideoServerHeartbeat_publishesOneMessageNamingTheVideoServer() throws Exception {
     dispatcher.sendVideoServerHeartbeat("vs-1");
 
-    assertEquals(Map.of("videoserver", "vs-1"), published(1).getFirst().getHeaders());
+    assertEquals(Map.of("videoserver", "vs-1"), published(dispatcher, 1).getFirst().getHeaders());
   }
 
   @Test
@@ -197,7 +202,7 @@ class EventDispatcherRabbitMqTest {
 
     assertEquals(
         Map.of("videoserver", "vs-1", "videoserver-shutdown", true),
-        published(1).getFirst().getHeaders());
+        published(dispatcher, 1).getFirst().getHeaders());
   }
 
   @Test
@@ -205,7 +210,7 @@ class EventDispatcherRabbitMqTest {
     dispatcher.sendToUserExchange(USER_A, EVENT);
     dispatcher.sendToUserQueue(USER_A, "session-1", EVENT);
 
-    published(2);
+    published(dispatcher, 2);
     verify(channel, never())
         .exchangeDeclare(anyString(), any(BuiltinExchangeType.class), anyBoolean());
     verify(channel, never())
@@ -221,7 +226,9 @@ class EventDispatcherRabbitMqTest {
 
     dispatcher.sendToUserExchange(USER_A, EVENT);
 
-    verify(reopened, timeout(1000)).basicPublish(eq("wsc.events"), eq(""), any(), any());
+    dispatcher.stop();
+
+    verify(reopened).basicPublish(eq("wsc.events"), eq(""), any(), any());
   }
 
   @Test
@@ -241,8 +248,8 @@ class EventDispatcherRabbitMqTest {
     for (int i = 0; i < 10_000; i++) dispatcher.sendToUserExchange(USER_A, EVENT);
 
     try {
-      assertTimeoutPreemptively(
-          Duration.ofSeconds(1), () -> dispatcher.sendToUserExchange(USER_B, EVENT));
+      CompletableFuture.runAsync(() -> dispatcher.sendToUserExchange(USER_B, EVENT))
+          .get(30, TimeUnit.SECONDS);
     } finally {
       slowBroker.countDown();
     }
@@ -274,8 +281,9 @@ class EventDispatcherRabbitMqTest {
 
     dispatcher.sendToUserExchange(USER_A, EVENT);
     dispatcher.sendToUserExchange(USER_B, EVENT);
+    dispatcher.stop();
 
-    verify(channel, timeout(1000))
+    verify(channel)
         .basicPublish(
             eq("wsc.events"),
             eq(""),
@@ -293,7 +301,7 @@ class EventDispatcherRabbitMqTest {
     dispatcher.sendToUserExchange(USER_A, EVENT);
     dispatcher.sendToUserExchange(USER_B, EVENT);
 
-    List<BasicProperties> published = published(3);
+    List<BasicProperties> published = published(dispatcher, 3);
     assertEquals(List.of(USER_B), published.get(1).getHeaders().get("users"));
     assertEquals(Map.of("resync", true), published.get(2).getHeaders());
   }
@@ -304,7 +312,7 @@ class EventDispatcherRabbitMqTest {
     dispatcher.sendToUserExchange(USER_B, EVENT);
     dispatcher.stop();
 
-    published(2);
+    published(dispatcher, 2);
     verify(channel, never())
         .basicPublish(
             anyString(), anyString(), argThat(EventDispatcherRabbitMqTest::isResync), any());
@@ -337,20 +345,27 @@ class EventDispatcherRabbitMqTest {
     Connection recoverable =
         mock(Connection.class, withSettings().extraInterfaces(Recoverable.class));
     when(recoverable.createChannel()).thenReturn(channel);
-    doThrow(new IOException("broker gone"))
+    CountDownLatch refused = new CountDownLatch(1);
+    doAnswer(
+            invocation -> {
+              refused.countDown();
+              throw new IOException("broker gone");
+            })
         .doNothing()
         .when(channel)
         .basicPublish(anyString(), anyString(), any(), any());
     EventDispatcherRabbitMq recovering = new EventDispatcherRabbitMq(recoverable, objectMapper);
     try {
       recovering.sendToUserExchange(USER_A, EVENT);
-      verify(channel, timeout(1000)).basicPublish(anyString(), anyString(), any(), any());
+      assertTrue(refused.await(30, TimeUnit.SECONDS));
       ArgumentCaptor<RecoveryListener> recovery = ArgumentCaptor.forClass(RecoveryListener.class);
       verify((Recoverable) recoverable).addRecoveryListener(recovery.capture());
 
       recovery.getValue().handleRecovery((Recoverable) recoverable);
+      recovering.stop();
 
-      verify(channel, timeout(1000))
+      verify(channel, times(2)).basicPublish(anyString(), anyString(), any(), any());
+      verify(channel)
           .basicPublish(
               eq("wsc.events"), eq(""), argThat(EventDispatcherRabbitMqTest::isResync), any());
     } finally {

@@ -16,11 +16,17 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Predicate;
 
 public class WebSocketClient extends Endpoint {
 
   private ObjectMapper mapper = ObjectMapperProvider.getObjectMapper();
   private final List<String> receivedMessages = new CopyOnWriteArrayList<>();
+  private final ReentrantLock lock = new ReentrantLock();
+  private final Condition arrived = lock.newCondition();
   private Session session;
   private volatile boolean connected = false;
 
@@ -48,7 +54,33 @@ public class WebSocketClient extends Endpoint {
 
   private void handleMessage(String message) {
     ChatsLogger.info(String.format("WebSocket message received: %s", message));
-    receivedMessages.add(message);
+    lock.lock();
+    try {
+      receivedMessages.add(message);
+      arrived.signalAll();
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  public void awaitMessages(int count) throws InterruptedException {
+    awaitMessages(message -> true, count);
+  }
+
+  public void awaitMessages(Predicate<String> match, long count) throws InterruptedException {
+    long remaining = TimeUnit.SECONDS.toNanos(30);
+    lock.lock();
+    try {
+      while (receivedMessages.stream().filter(match).count() < count) {
+        if (remaining <= 0) {
+          throw new AssertionError(
+              "expected " + count + " matching WebSocket messages, got " + receivedMessages);
+        }
+        remaining = arrived.awaitNanos(remaining);
+      }
+    } finally {
+      lock.unlock();
+    }
   }
 
   public List<String> getMessages() {

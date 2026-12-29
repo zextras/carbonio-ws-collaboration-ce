@@ -6,7 +6,7 @@ package com.zextras.carbonio.chats.it.web.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -14,7 +14,6 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.rabbitmq.client.GetResponse;
 import com.zextras.carbonio.chats.api.RoomsApi;
 import com.zextras.carbonio.chats.core.data.entity.Room;
 import com.zextras.carbonio.chats.core.data.entity.Subscription;
@@ -29,7 +28,6 @@ import com.zextras.carbonio.chats.it.utils.MockedAccount.MockedAccountType;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
 import jakarta.websocket.RemoteEndpoint;
 import jakarta.websocket.Session;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -159,18 +157,10 @@ class RoomMemberFanOutIT {
   }
 
   private JsonNode nextEvent(String queue) throws Exception {
-    for (int i = 0; i < 50; i++) {
-      GetResponse response = userEvents.basicGet(queue, true);
-      if (response != null) {
-        return objectMapper.readTree(new String(response.getBody(), StandardCharsets.UTF_8));
-      }
-      Thread.sleep(100);
-    }
-    throw new AssertionError("no WS event received on " + queue);
+    return objectMapper.readTree(userEvents.next(queue).getBody());
   }
 
   private void assertNoEvent(String queue) throws Exception {
-    Thread.sleep(500);
-    assertNull(userEvents.basicGet(queue, true));
+    assertTrue(userEvents.drain(queue).isEmpty(), "unexpected WS event on " + queue);
   }
 }

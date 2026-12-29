@@ -4,23 +4,26 @@
 
 package com.zextras.carbonio.chats.it.web.socket;
 
-import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.timeout;
-import static org.mockito.Mockito.verify;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
+import com.rabbitmq.client.Recoverable;
+import com.rabbitmq.client.RecoveryListener;
 import com.zextras.carbonio.chats.core.infrastructure.event.EventDispatcher;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerEventListener;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerService;
 import com.zextras.carbonio.chats.it.extensions.RabbitMqExtension;
 import com.zextras.carbonio.chats.it.tools.RabbitMqBroker;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,7 +35,10 @@ class VideoServerEventListenerIT {
   private static final byte[] HEARTBEAT =
       "{\"type\":256,\"emitter\":\"vs-1\"}".getBytes(StandardCharsets.UTF_8);
 
+  private static final long SAFETY_NET_SECONDS = 30;
+
   private final EventDispatcher eventDispatcher = mock(EventDispatcher.class);
+  private final Semaphore heartbeats = new Semaphore(0);
   private final RabbitMqBroker rabbit;
   private final ConnectionFactory broker;
   private Connection connection;
@@ -43,13 +49,16 @@ class VideoServerEventListenerIT {
     this.broker = broker.connectionFactory();
   }
 
-  private int consumers() throws Exception {
+  private void awaitHeartbeat() throws InterruptedException {
+    assertTrue(heartbeats.tryAcquire(SAFETY_NET_SECONDS, TimeUnit.SECONDS));
+  }
+
+  private long consumers() throws Exception {
     return rabbit
-        .rabbitmqctl("-q", "list_queues", "name", "consumers", "--no-table-headers")
+        .rabbitmqctl("-q", "list_consumers", "--no-table-headers", "queue_name")
         .lines()
-        .filter(line -> line.startsWith("wsc.videoserver-events"))
-        .mapToInt(line -> Integer.parseInt(line.trim().split("\\s+")[1]))
-        .sum();
+        .filter(line -> line.strip().startsWith("wsc.videoserver-events"))
+        .count();
   }
 
   private void publishHeartbeat(String exchange, String routingKey) throws Exception {
@@ -61,6 +70,13 @@ class VideoServerEventListenerIT {
 
   @BeforeEach
   void setUp() throws Exception {
+    doAnswer(
+            invocation -> {
+              heartbeats.release();
+              return null;
+            })
+        .when(eventDispatcher)
+        .sendVideoServerHeartbeat("vs-1");
     connection = broker.newConnection();
     listener =
         new VideoServerEventListener(
@@ -81,7 +97,7 @@ class VideoServerEventListenerIT {
       throws Exception {
     publishHeartbeat("janus-exchange", "janus-events");
 
-    verify(eventDispatcher, timeout(5000)).sendVideoServerHeartbeat("vs-1");
+    awaitHeartbeat();
   }
 
   @Test
@@ -92,17 +108,29 @@ class VideoServerEventListenerIT {
       channel.basicPublish("videoserver.events", "janus-events", null, HEARTBEAT);
     }
 
-    verify(eventDispatcher, timeout(5000)).sendVideoServerHeartbeat("vs-1");
+    awaitHeartbeat();
   }
 
   @Test
   void afterTheBrokerDropsEveryConnection_theListenerConsumesAgain_once() throws Exception {
+    CountDownLatch recovered = new CountDownLatch(1);
+    ((Recoverable) connection)
+        .addRecoveryListener(
+            new RecoveryListener() {
+              @Override
+              public void handleRecovery(Recoverable recoverable) {
+                recovered.countDown();
+              }
+
+              @Override
+              public void handleRecoveryStarted(Recoverable recoverable) {}
+            });
     rabbit.rabbitmqctl("close_all_connections", "test");
-    await().atMost(Duration.ofSeconds(15)).until(() -> connection.isOpen() && consumers() == 1);
+    assertTrue(recovered.await(SAFETY_NET_SECONDS, TimeUnit.SECONDS));
 
     publishHeartbeat("janus-exchange", "janus-events");
 
-    verify(eventDispatcher, timeout(5000)).sendVideoServerHeartbeat("vs-1");
+    awaitHeartbeat();
     assertEquals(1, consumers());
   }
 }

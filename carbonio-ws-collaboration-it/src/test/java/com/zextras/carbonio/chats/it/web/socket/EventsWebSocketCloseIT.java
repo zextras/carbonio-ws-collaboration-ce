@@ -4,8 +4,11 @@
 
 package com.zextras.carbonio.chats.it.web.socket;
 
-import static java.util.concurrent.TimeUnit.SECONDS;
-import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zextras.carbonio.chats.core.cache.CacheVideoServerSession;
@@ -34,12 +37,14 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.websocket.jakarta.server.config.JakartaWebSocketServletContainerInitializer;
 import org.eclipse.jetty.server.Server;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -58,6 +63,8 @@ class EventsWebSocketCloseIT {
   private final CacheVideoServerSession cacheVideoServerSession;
   private final WsActionRouter wsActionRouter;
   private final WsPresenceManager wsPresenceManager;
+  private final Semaphore connected = new Semaphore(0);
+  private final Semaphore disconnected = new Semaphore(0);
   private final WsPresenceRepository wsPresenceRepository;
   private final EventWebSocketSessions sessions =
       new EventWebSocketSessions(new SessionPingManager());
@@ -81,13 +88,37 @@ class EventsWebSocketCloseIT {
     this.participantService = participantService;
     this.cacheVideoServerSession = cacheVideoServerSession;
     this.wsActionRouter = wsActionRouter;
-    this.wsPresenceManager = wsPresenceManager;
+    this.wsPresenceManager = spy(wsPresenceManager);
     this.wsPresenceRepository = wsPresenceRepository;
   }
 
   @BeforeAll
   static void setUpConsul(ConsulMockServer consulMockServer) {
     consulMockServer.mockServiceIdResponse(UUID.randomUUID());
+  }
+
+  @BeforeEach
+  void observePresence() {
+    doAnswer(
+            invocation -> {
+              try {
+                return invocation.callRealMethod();
+              } finally {
+                connected.release();
+              }
+            })
+        .when(wsPresenceManager)
+        .onConnect(any(), any());
+    doAnswer(
+            invocation -> {
+              try {
+                return invocation.callRealMethod();
+              } finally {
+                disconnected.release();
+              }
+            })
+        .when(wsPresenceManager)
+        .onDisconnect(any(), any());
   }
 
   @AfterEach
@@ -113,12 +144,14 @@ class EventsWebSocketCloseIT {
     WebSocketClient client = new WebSocketClient();
     Session session = connect(client);
     String queueId = awaitQueueId(client);
-    await().atMost(2, SECONDS).until(() -> wsPresenceRepository.countOnlineByUserId(USER_ID) == 1);
+    awaitConnected(1);
+    assertEquals(1, wsPresenceRepository.countOnlineByUserId(USER_ID));
 
     session.close();
 
-    await().atMost(5, SECONDS).until(() -> sessions.get(queueId).isEmpty());
-    await().atMost(5, SECONDS).until(() -> wsPresenceRepository.countOnlineByUserId(USER_ID) == 0);
+    awaitDisconnected(1);
+    assertTrue(sessions.get(queueId).isEmpty());
+    assertEquals(0, wsPresenceRepository.countOnlineByUserId(USER_ID));
   }
 
   @Test
@@ -137,13 +170,15 @@ class EventsWebSocketCloseIT {
     WebSocketClient client = new WebSocketClient();
     Session session = connect(client);
     String queueId = awaitQueueId(client);
-    await().atMost(2, SECONDS).until(() -> wsPresenceRepository.countOnlineByUserId(USER_ID) == 1);
-    await().atMost(2, SECONDS).until(() -> sessions.get(queueId).isPresent());
+    awaitConnected(1);
+    assertEquals(1, wsPresenceRepository.countOnlineByUserId(USER_ID));
+    assertTrue(sessions.get(queueId).isPresent());
 
     session.getBasicRemote().sendText("x".repeat(200_000));
 
-    await().atMost(5, SECONDS).until(() -> sessions.get(queueId).isEmpty());
-    await().atMost(5, SECONDS).until(() -> wsPresenceRepository.countOnlineByUserId(USER_ID) == 0);
+    awaitDisconnected(1);
+    assertTrue(sessions.get(queueId).isEmpty());
+    assertEquals(0, wsPresenceRepository.countOnlineByUserId(USER_ID));
   }
 
   @Test
@@ -165,20 +200,30 @@ class EventsWebSocketCloseIT {
     Session second = connect(secondClient);
     String firstQueueId = awaitQueueId(firstClient);
     String secondQueueId = awaitQueueId(secondClient);
-    await().atMost(2, SECONDS).until(() -> wsPresenceRepository.countOnlineByUserId(USER_ID) == 2);
-    await().atMost(2, SECONDS).until(() -> sessions.sessionsOf(USER_ID).size() == 2);
+    awaitConnected(2);
+    assertEquals(2, wsPresenceRepository.countOnlineByUserId(USER_ID));
+    assertEquals(2, sessions.sessionsOf(USER_ID).size());
 
     first.close();
 
-    await().atMost(5, SECONDS).until(() -> sessions.get(firstQueueId).isEmpty());
-    await().atMost(5, SECONDS).until(() -> wsPresenceRepository.countOnlineByUserId(USER_ID) == 1);
-    await().atMost(2, SECONDS).until(() -> sessions.sessionsOf(USER_ID).size() == 1);
-    Assertions.assertTrue(sessions.get(secondQueueId).isPresent());
-    Assertions.assertTrue(second.isOpen());
+    awaitDisconnected(1);
+    assertTrue(sessions.get(firstQueueId).isEmpty());
+    assertEquals(1, wsPresenceRepository.countOnlineByUserId(USER_ID));
+    assertEquals(1, sessions.sessionsOf(USER_ID).size());
+    assertTrue(sessions.get(secondQueueId).isPresent());
+    assertTrue(second.isOpen());
+  }
+
+  private void awaitConnected(int count) throws InterruptedException {
+    assertTrue(connected.tryAcquire(count, 30, TimeUnit.SECONDS));
+  }
+
+  private void awaitDisconnected(int count) throws InterruptedException {
+    assertTrue(disconnected.tryAcquire(count, 30, TimeUnit.SECONDS));
   }
 
   private String awaitQueueId(WebSocketClient client) throws Exception {
-    await().atMost(2, SECONDS).until(() -> !client.getMessages().isEmpty());
+    client.awaitMessages(1);
     return objectMapper.readTree(client.getMessages().get(0)).get("queueId").asText();
   }
 

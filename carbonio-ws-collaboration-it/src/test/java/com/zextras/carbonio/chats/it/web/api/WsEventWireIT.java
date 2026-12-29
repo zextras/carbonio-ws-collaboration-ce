@@ -7,7 +7,7 @@ package com.zextras.carbonio.chats.it.web.api;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.rabbitmq.client.GetResponse;
+import com.rabbitmq.client.Delivery;
 import com.zextras.carbonio.chats.api.RoomsApi;
 import com.zextras.carbonio.chats.it.annotations.ApiIntegrationTest;
 import com.zextras.carbonio.chats.it.tools.ResteasyRequestDispatcher;
@@ -186,26 +186,13 @@ class WsEventWireIT {
   private void capture(String step) throws Exception {
     transcript.add("# " + step);
     for (Map.Entry<UUID, String> queue : queues.entrySet()) {
-      GetResponse response = poll(queue.getValue());
-      while (response != null) {
+      for (Delivery event : userEvents.drain(queue.getValue())) {
         transcript.add(
             aliases.get(queue.getKey().toString())
                 + " <- "
-                + normalize(new String(response.getBody(), StandardCharsets.UTF_8)));
-        response = poll(queue.getValue());
+                + normalize(new String(event.getBody(), StandardCharsets.UTF_8)));
       }
     }
-  }
-
-  private GetResponse poll(String queue) throws Exception {
-    for (int i = 0; i < 4; i++) {
-      GetResponse response = userEvents.basicGet(queue, true);
-      if (response != null) {
-        return response;
-      }
-      Thread.sleep(100);
-    }
-    return null;
   }
 
   private String normalize(String json) {

@@ -70,7 +70,7 @@ final class ImportPipeline {
   }
 
   private static final int BUDGET_KIB = 16 * 1024;
-  private static final long POLL_SECONDS = 1;
+  private static final long POLL_MILLIS = 1_000;
   private static final long JOIN_SECONDS = 60;
   private static final long PROGRESS_NANOS = TimeUnit.SECONDS.toNanos(60);
   private static final long STATUS_NANOS = TimeUnit.SECONDS.toNanos(5);
@@ -78,12 +78,14 @@ final class ImportPipeline {
   private final BlockingQueue<Item> queue = new LinkedBlockingQueue<>();
   private final Semaphore budget;
   private final int budgetKib;
+  private final long pollMillis;
   private final ImportContext context;
   private volatile boolean stopped;
 
-  private ImportPipeline(int budgetKib, ImportContext context) {
+  private ImportPipeline(int budgetKib, long pollMillis, ImportContext context) {
     this.budget = new Semaphore(budgetKib);
     this.budgetKib = budgetKib;
+    this.pollMillis = pollMillis;
     this.context = context;
   }
 
@@ -97,7 +99,17 @@ final class ImportPipeline {
       Target importer,
       ImportContext context,
       int budgetKib) {
-    new ImportPipeline(budgetKib, context).execute(rooms, reader, importer);
+    run(rooms, reader, importer, context, budgetKib, POLL_MILLIS);
+  }
+
+  static void run(
+      List<TargetRoom> rooms,
+      Source reader,
+      Target importer,
+      ImportContext context,
+      int budgetKib,
+      long pollMillis) {
+    new ImportPipeline(budgetKib, pollMillis, context).execute(rooms, reader, importer);
   }
 
   private void execute(List<TargetRoom> rooms, Source reader, Target importer) {
@@ -137,7 +149,7 @@ final class ImportPipeline {
 
   private void put(Item item) throws InterruptedException {
     int weight = cost(item);
-    while (weight > 0 && !budget.tryAcquire(weight, POLL_SECONDS, TimeUnit.SECONDS)) {
+    while (weight > 0 && !budget.tryAcquire(weight, pollMillis, TimeUnit.MILLISECONDS)) {
       if (stopped) {
         throw new InterruptedException("import stopped");
       }
@@ -215,7 +227,7 @@ final class ImportPipeline {
   private Item next(Thread reader) {
     try {
       while (true) {
-        Item item = queue.poll(POLL_SECONDS, TimeUnit.SECONDS);
+        Item item = queue.poll(pollMillis, TimeUnit.MILLISECONDS);
         if (item != null) {
           return item;
         }

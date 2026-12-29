@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.rabbitmq.client.GetResponse;
 import com.zextras.carbonio.chats.api.RoomsApi;
 import com.zextras.carbonio.chats.it.annotations.ApiIntegrationTest;
 import com.zextras.carbonio.chats.it.tools.ResteasyRequestDispatcher;
@@ -21,13 +20,11 @@ import com.zextras.carbonio.chats.it.utils.MockedAccount.MockedAccountType;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
 import io.ebean.Database;
 import io.ebean.SqlRow;
-import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -104,18 +101,9 @@ class ReactionTimesIT {
   }
 
   private JsonNode nextEvent() throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-    while (System.nanoTime() < deadline) {
-      GetResponse response = userEvents.basicGet(queueB, true);
-      if (response != null) {
-        JsonNode event =
-            objectMapper.readTree(new String(response.getBody(), StandardCharsets.UTF_8));
-        assertFalse(event.has("sentDate"), "sentDate must not be sent: " + event);
-        return event;
-      }
-      Thread.sleep(20);
-    }
-    throw new AssertionError("no WS event received");
+    JsonNode event = objectMapper.readTree(userEvents.next(queueB).getBody());
+    assertFalse(event.has("sentDate"), "sentDate must not be sent: " + event);
+    return event;
   }
 
   private List<JsonNode> reactionEvents() throws Exception {

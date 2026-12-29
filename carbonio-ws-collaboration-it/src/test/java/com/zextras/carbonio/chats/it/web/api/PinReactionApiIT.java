@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.rabbitmq.client.GetResponse;
 import com.zextras.carbonio.chats.api.RoomsApi;
 import com.zextras.carbonio.chats.core.data.entity.SystemEvent;
 import com.zextras.carbonio.chats.core.repository.SystemEventRepository;
@@ -21,13 +20,11 @@ import com.zextras.carbonio.chats.it.utils.IntegrationTestUtils;
 import com.zextras.carbonio.chats.it.utils.MockedAccount;
 import com.zextras.carbonio.chats.it.utils.MockedAccount.MockedAccountType;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
-import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import org.jboss.resteasy.mock.MockHttpResponse;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -103,15 +100,7 @@ class PinReactionApiIT {
   }
 
   private JsonNode next(String queue) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    while (System.nanoTime() < deadline) {
-      GetResponse response = userEvents.basicGet(queue, true);
-      if (response != null) {
-        return objectMapper.readTree(new String(response.getBody(), StandardCharsets.UTF_8));
-      }
-      Thread.onSpinWait();
-    }
-    throw new AssertionError("no WS event received on " + queue);
+    return objectMapper.readTree(userEvents.next(queue).getBody());
   }
 
   private JsonNode nextOfType(String queue, String type) throws Exception {

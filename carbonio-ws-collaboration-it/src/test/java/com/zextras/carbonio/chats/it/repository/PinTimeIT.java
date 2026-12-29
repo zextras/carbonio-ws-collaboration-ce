@@ -5,7 +5,6 @@
 package com.zextras.carbonio.chats.it.repository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.zextras.carbonio.chats.core.data.entity.MessagePin;
@@ -17,12 +16,12 @@ import com.zextras.carbonio.chats.it.utils.MockedAccount.MockedAccountType;
 import com.zextras.carbonio.chats.model.RoomTypeDto;
 import io.ebean.Database;
 import io.ebean.Transaction;
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -45,19 +44,6 @@ class PinTimeIT {
     this.pinRepository = pinRepository;
     this.integrationTestUtils = integrationTestUtils;
     this.database = database;
-  }
-
-  private boolean pinStatementIsWaitingForALock() {
-    try (Transaction observer = database.createTransaction()) {
-      return database
-              .sqlQuery(
-                  "SELECT count(*) AS waiting FROM pg_stat_activity"
-                      + " WHERE wait_event_type = 'Lock' AND query LIKE '%chats.message_pin%'")
-              .usingTransaction(observer)
-              .findOne()
-              .getLong("waiting")
-          > 0;
-    }
   }
 
   private OffsetDateTime pinnedAt(UUID roomId) {
@@ -89,15 +75,14 @@ class PinTimeIT {
       Optional<MessagePin> pinA = pinRepository.pin(roomId.toString(), messageA, userId.toString());
       assertTrue(pinA.isPresent());
 
+      CountDownLatch pinBStarted = new CountDownLatch(1);
       Future<Optional<MessagePin>> pinB =
-          executor.submit(() -> pinRepository.pin(roomId.toString(), messageB, userId.toString()));
-      assertTimeoutPreemptively(
-          Duration.ofSeconds(30),
-          () -> {
-            while (!Thread.currentThread().isInterrupted() && !pinStatementIsWaitingForALock()) {
-              Thread.onSpinWait();
-            }
-          });
+          executor.submit(
+              () -> {
+                pinBStarted.countDown();
+                return pinRepository.pin(roomId.toString(), messageB, userId.toString());
+              });
+      assertTrue(pinBStarted.await(30, TimeUnit.SECONDS));
       OffsetDateTime beforeRelease =
           database
               .sqlQuery("SELECT clock_timestamp() AS now")

@@ -14,12 +14,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -124,7 +122,8 @@ public class AttachmentServiceImplTest {
             this.objectMapper,
             this.previewClient,
             new AttachmentAccessValidator(roomAccess),
-            chatsMetrics);
+            chatsMetrics,
+            Runnable::run);
   }
 
   private double downloads() {
@@ -1193,7 +1192,7 @@ public class AttachmentServiceImplTest {
       attachmentService.deleteAttachment(attachmentUuid, currentUser);
 
       ArgumentCaptor<Query> parametersCapture = ArgumentCaptor.forClass(Query.class);
-      verify(previewClient, timeout(1000)).deleteVideoPreview(parametersCapture.capture());
+      verify(previewClient).deleteVideoPreview(parametersCapture.capture());
       assertEquals(attachmentUuid.toString(), parametersCapture.getValue().getFileId());
       assertEquals(user2Id.toString(), parametersCapture.getValue().getOwnerId());
     }
@@ -1221,7 +1220,7 @@ public class AttachmentServiceImplTest {
       attachmentService.deleteAttachment(attachmentUuid, currentUser);
 
       verify(fileMetadataRepository, times(1)).delete(expectedMetadata);
-      verify(previewClient, timeout(1000)).deleteVideoPreview(any());
+      verify(previewClient).deleteVideoPreview(any());
     }
 
     @Test
@@ -1380,7 +1379,7 @@ public class AttachmentServiceImplTest {
       verify(fileMetadataRepository, times(1))
           .deleteByIds(List.of(file1Id.toString(), file2Id.toString()));
       verifyNoMoreInteractions(roomAccess, fileMetadataRepository, storagesService);
-      verify(previewClient, timeout(1000).times(2)).deleteVideoPreview(any());
+      verify(previewClient, times(2)).deleteVideoPreview(any());
       assertEquals(List.of(file1Id, file2Id), result.successIds());
       assertEquals(List.of(), result.failedIds());
     }
@@ -1519,7 +1518,7 @@ public class AttachmentServiceImplTest {
           .deleteFileList(List.of(file1Id, file2Id), user1Id.toString());
       verify(fileMetadataRepository, times(1)).deleteByIds(List.of(file1Id, file2Id));
       verifyNoMoreInteractions(storagesService, fileMetadataRepository);
-      verify(previewClient, timeout(1000).times(2)).deleteVideoPreview(any());
+      verify(previewClient, times(2)).deleteVideoPreview(any());
     }
 
     @Test
@@ -1974,8 +1973,7 @@ public class AttachmentServiceImplTest {
       attachmentService.copyVideoPreview(source, "copy-id", "copy-owner");
 
       ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
-      verify(previewClient, timeout(1000))
-          .copyVideoPreview(query.capture(), eq("copy-id"), eq("copy-owner"));
+      verify(previewClient).copyVideoPreview(query.capture(), eq("copy-id"), eq("copy-owner"));
       assertEquals(source.getId(), query.getValue().getFileId());
       assertEquals(source.getUserId(), query.getValue().getOwnerId());
     }
@@ -1985,7 +1983,7 @@ public class AttachmentServiceImplTest {
     void copyVideoPreview_notVideo_noCopy() {
       attachmentService.copyVideoPreview(source("image/png"), "copy-id", "copy-owner");
 
-      verify(previewClient, after(300).never()).copyVideoPreview(any(), any(), any());
+      verify(previewClient, never()).copyVideoPreview(any(), any(), any());
     }
 
     @Test
@@ -1997,7 +1995,7 @@ public class AttachmentServiceImplTest {
 
       assertDoesNotThrow(
           () -> attachmentService.copyVideoPreview(source("video/mp4"), "copy-id", "copy-owner"));
-      verify(previewClient, timeout(1000)).copyVideoPreview(any(), any(), any());
+      verify(previewClient).copyVideoPreview(any(), any(), any());
     }
   }
 }
