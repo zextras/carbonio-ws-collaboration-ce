@@ -59,8 +59,7 @@ public interface ParticipantService {
       @Nullable Integer maxUplinkTier,
       @Nullable Integer maxHardwareTier);
 
-  void relayMeetingReaction(
-      String meetingId, MeetingReactionType reaction, String senderUserId);
+  void relayMeetingReaction(String meetingId, MeetingReactionType reaction, String senderUserId);
 
   void offerRtcAudioStream(UUID meetingId, String sdp, UserPrincipal currentUser);
 
