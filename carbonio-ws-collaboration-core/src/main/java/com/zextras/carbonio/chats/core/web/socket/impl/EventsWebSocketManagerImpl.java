@@ -161,7 +161,10 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
       if (meetingIdNode == null
           || !meetingIdNode.isTextual()
           || reactionNode == null
-          || !reactionNode.isTextual()) return;
+          || !reactionNode.isTextual()) {
+        ChatsLogger.debug("Dropped MeetingReaction: meetingId or reaction missing or not text");
+        return;
+      }
 
       String meetingId = UUID.fromString(meetingIdNode.asText()).toString();
       MeetingReactionType reaction = MeetingReactionType.valueOf(reactionNode.asText());

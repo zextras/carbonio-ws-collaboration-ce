@@ -4,9 +4,11 @@
 
 package com.zextras.carbonio.chats.core.web.socket.impl;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -542,10 +544,30 @@ class EventsWebSocketManagerImplTest {
   }
 
   @Test
-  @DisplayName("MeetingReaction: malformed JSON does not escape and reaches no service")
-  void meetingReaction_malformedJson_dropped() {
-    manager.onMessage(session, "{\"type\":\"MeetingReaction\",\"meetingId\":");
+  @DisplayName("MeetingReaction: numeric meetingId is dropped")
+  void meetingReaction_numericMeetingId_dropped() {
+    manager.onMessage(
+        session, "{\"type\":\"MeetingReaction\",\"meetingId\":123,\"reaction\":\"HEART\"}");
 
     verifyNoInteractions(participantService);
+  }
+
+  @Test
+  @DisplayName("MeetingReaction: a failing service does not propagate out of onMessage")
+  void meetingReaction_serviceThrows_doesNotPropagate() {
+    doThrow(new RuntimeException("boom"))
+        .when(participantService)
+        .relayMeetingReaction(any(), any(), any());
+    String json =
+        objectMapper
+            .createObjectNode()
+            .put("type", "MeetingReaction")
+            .put("meetingId", MEETING_ID.toString())
+            .put("reaction", "HEART")
+            .toString();
+
+    assertDoesNotThrow(() -> manager.onMessage(session, json));
+
+    verify(participantService).relayMeetingReaction(any(), any(), any());
   }
 }

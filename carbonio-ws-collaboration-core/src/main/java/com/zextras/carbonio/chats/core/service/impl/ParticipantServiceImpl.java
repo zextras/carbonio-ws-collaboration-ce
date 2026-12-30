@@ -583,12 +583,19 @@ public class ParticipantServiceImpl implements ParticipantService {
   public void relayMeetingReaction(
       String meetingId, MeetingReactionType reaction, String senderUserId) {
     Optional<Meeting> meetingOpt = meetingService.getMeetingEntity(UUID.fromString(meetingId));
-    if (meetingOpt.isEmpty()) return;
+    if (meetingOpt.isEmpty()) {
+      ChatsLogger.debug("Dropped MeetingReaction: meeting " + meetingId + " not found");
+      return;
+    }
     Meeting meeting = meetingOpt.get();
 
     boolean isParticipant =
         meeting.getParticipants().stream().anyMatch(p -> p.getUserId().equals(senderUserId));
-    if (!isParticipant) return;
+    if (!isParticipant) {
+      ChatsLogger.debug(
+          "Dropped MeetingReaction: user " + senderUserId + " is not in meeting " + meetingId);
+      return;
+    }
 
     DomainEvent event =
         MeetingParticipantReacted.create()
