@@ -2900,4 +2900,70 @@ class ParticipantServiceImplTest {
       assertNull(relayed.getMaxHardwareTier());
     }
   }
+
+  @Nested
+  @DisplayName("Relay meeting reaction tests")
+  class RelayMeetingReactionTests {
+
+    @Test
+    @DisplayName("Broadcast reaches distinct participants, sender included")
+    void relayMeetingReaction_broadcast_distinctRecipientsIncludingSender() {
+      Meeting meeting =
+          Meeting.create()
+              .id(permanentMeetingId.toString())
+              .participants(
+                  List.of(
+                      Participant.create().userId(user1Id.toString()),
+                      Participant.create().userId(user1Id.toString()),
+                      Participant.create().userId(user2Id.toString())));
+      when(meetingService.getMeetingEntity(permanentMeetingId)).thenReturn(Optional.of(meeting));
+
+      participantService.relayMeetingReaction(
+          permanentMeetingId.toString(),
+          com.zextras.carbonio.async.model.MeetingReactionType.CLAP,
+          user1Id.toString());
+
+      ArgumentCaptor<List<String>> recipientsCaptor = ArgumentCaptor.forClass(List.class);
+      ArgumentCaptor<DomainEvent> eventCaptor = ArgumentCaptor.forClass(DomainEvent.class);
+      verify(eventDispatcher, times(1))
+          .sendToUserExchange(recipientsCaptor.capture(), eventCaptor.capture());
+      List<String> recipients = recipientsCaptor.getValue();
+      assertEquals(2, recipients.size());
+      assertTrue(recipients.containsAll(List.of(user1Id.toString(), user2Id.toString())));
+      com.zextras.carbonio.async.model.MeetingParticipantReacted event =
+          (com.zextras.carbonio.async.model.MeetingParticipantReacted) eventCaptor.getValue();
+      assertEquals(
+          com.zextras.carbonio.async.model.EventType.MEETING_PARTICIPANT_REACTED, event.getType());
+      assertEquals(permanentMeetingId, event.getMeetingId());
+      assertEquals(user1Id, event.getUserId());
+      assertEquals(com.zextras.carbonio.async.model.MeetingReactionType.CLAP, event.getReaction());
+    }
+
+    @Test
+    @DisplayName("Meeting not found dispatches nothing")
+    void relayMeetingReaction_meetingNotFound_noDispatch() {
+      when(meetingService.getMeetingEntity(permanentMeetingId)).thenReturn(Optional.empty());
+
+      participantService.relayMeetingReaction(
+          permanentMeetingId.toString(),
+          com.zextras.carbonio.async.model.MeetingReactionType.HEART,
+          user1Id.toString());
+
+      verifyNoInteractions(eventDispatcher);
+    }
+
+    @Test
+    @DisplayName("Sender not a participant dispatches nothing")
+    void relayMeetingReaction_senderNotParticipant_noDispatch() {
+      when(meetingService.getMeetingEntity(permanentMeetingId))
+          .thenReturn(Optional.of(permanentMeeting));
+
+      participantService.relayMeetingReaction(
+          permanentMeetingId.toString(),
+          com.zextras.carbonio.async.model.MeetingReactionType.HEART,
+          user5Id.toString());
+
+      verifyNoInteractions(eventDispatcher);
+    }
+  }
 }

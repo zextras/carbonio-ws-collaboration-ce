@@ -127,6 +127,7 @@ Not everything became REST. Ephemeral, high-frequency signals stay on the socket
 | Presence offline | `<presence type="unavailable"/>` | *implicit* — closing your last socket (no grace period) | client → server |
 | Presence notification | `<presence>` stanza | event `PresenceChanged` | server → client |
 | Keepalive | IQ `urn:xmpp:ping` | action `ping` → event `Pong`, plus native WS ping/pong frames | bidirectional |
+| Meeting reaction | — (new) | frame `MeetingReaction` `{meetingId, reaction}` (`THUMBS_UP`, `HEART`, `CLAP`, `LAUGH`, `SURPRISE`, `CELEBRATE`) → event `MeetingParticipantReacted`; invalid frames are dropped | bidirectional |
 
 **Presence is asymmetric — worth knowing:**
 
@@ -219,6 +220,7 @@ source of truth for both the `DomainEvent` and `WsEvent` hierarchies. Do not rel
 | `MeetingRecordingStopped` | Recording ends | All meeting participants |
 | `MeetingParticipantHandRaised` | A hand is raised or lowered (by participant or moderator) | All meeting participants |
 | `MeetingParticipantHandRaisedList` | A participant joins a meeting that already has hands raised (initial state sync) | The joining participant only |
+| `MeetingParticipantReacted` | A participant sends a `MeetingReaction` frame (`meetingId`, `userId`, `reaction`); not stored | All meeting participants, the sender included |
 
 **Chat and presence events** (`WsEvent` family):
 

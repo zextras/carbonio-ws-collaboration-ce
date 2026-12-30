@@ -4,6 +4,7 @@
 
 package com.zextras.carbonio.chats.core.service;
 
+import com.zextras.carbonio.async.model.MeetingReactionType;
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import com.zextras.carbonio.chats.core.data.entity.Participant;
 import com.zextras.carbonio.chats.core.data.entity.Room;
@@ -57,6 +58,9 @@ public interface ParticipantService {
       String senderUserId,
       @Nullable Integer maxUplinkTier,
       @Nullable Integer maxHardwareTier);
+
+  void relayMeetingReaction(
+      String meetingId, MeetingReactionType reaction, String senderUserId);
 
   void offerRtcAudioStream(UUID meetingId, String sdp, UserPrincipal currentUser);
 

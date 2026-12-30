@@ -17,7 +17,9 @@ import com.zextras.carbonio.async.model.MeetingParticipantHandRaisedList;
 import com.zextras.carbonio.async.model.MeetingParticipantJoined;
 import com.zextras.carbonio.async.model.MeetingParticipantLeft;
 import com.zextras.carbonio.async.model.MeetingParticipantLeftReason;
+import com.zextras.carbonio.async.model.MeetingParticipantReacted;
 import com.zextras.carbonio.async.model.MeetingParticipantUplinkStatusChanged;
+import com.zextras.carbonio.async.model.MeetingReactionType;
 import com.zextras.carbonio.chats.core.data.entity.Meeting;
 import com.zextras.carbonio.chats.core.data.entity.Participant;
 import com.zextras.carbonio.chats.core.data.entity.Room;
@@ -575,6 +577,29 @@ public class ParticipantServiceImpl implements ParticipantService {
           meeting.getParticipants().stream().map(Participant::getUserId).distinct().toList();
       eventDispatcher.sendToUserExchange(recipients, event);
     }
+  }
+
+  @Override
+  public void relayMeetingReaction(
+      String meetingId, MeetingReactionType reaction, String senderUserId) {
+    Optional<Meeting> meetingOpt = meetingService.getMeetingEntity(UUID.fromString(meetingId));
+    if (meetingOpt.isEmpty()) return;
+    Meeting meeting = meetingOpt.get();
+
+    boolean isParticipant =
+        meeting.getParticipants().stream().anyMatch(p -> p.getUserId().equals(senderUserId));
+    if (!isParticipant) return;
+
+    DomainEvent event =
+        MeetingParticipantReacted.create()
+            .meetingId(UUID.fromString(meetingId))
+            .userId(UUID.fromString(senderUserId))
+            .reaction(reaction)
+            .type(EventType.MEETING_PARTICIPANT_REACTED);
+
+    List<String> recipients =
+        meeting.getParticipants().stream().map(Participant::getUserId).distinct().toList();
+    eventDispatcher.sendToUserExchange(recipients, event);
   }
 
   @Override

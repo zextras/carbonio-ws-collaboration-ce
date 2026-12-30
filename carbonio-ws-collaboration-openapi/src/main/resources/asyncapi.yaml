@@ -58,6 +58,7 @@ components:
         - MeetingParticipantHandRaisedList
         - MeetingDeclined
         - MeetingParticipantUplinkStatusChanged
+        - MeetingParticipantReacted
         # Websocket connection Events
         - WebsocketConnected
         - MessageBrokerDisconnected
@@ -74,6 +75,10 @@ components:
       type: string
       enum: [ LEFT, KICKED ]
       description: LEFT when the participant left the meeting, KICKED when a moderator removed them
+
+    MeetingReactionType:
+      type: string
+      enum: [ THUMBS_UP, HEART, CLAP, LAUGH, SURPRISE, CELEBRATE ]
 
     # Base Event Schema
     DomainEvent:
@@ -117,6 +122,7 @@ components:
           meetingParticipantHandRaisedList: "#/components/schemas/MeetingParticipantHandRaisedList"
           meetingDeclined: "#/components/schemas/MeetingDeclined"
           meetingParticipantUplinkStatusChanged: "#/components/schemas/MeetingParticipantUplinkStatusChanged"
+          meetingParticipantReacted: "#/components/schemas/MeetingParticipantReacted"
           websocketConnected: "#/components/schemas/WebsocketConnected"
           messageBrokerDisconnected: "#/components/schemas/MessageBrokerDisconnected"
           messageBrokerRestored: "#/components/schemas/MessageBrokerRestored"
@@ -901,6 +907,24 @@ components:
             - meetingId
             - userId
             - changedAt
+
+    MeetingParticipantReacted:
+      allOf:
+        - $ref: "#/components/schemas/DomainEvent"
+        - type: object
+          properties:
+            meetingId:
+              type: string
+              format: uuid
+            userId:
+              type: string
+              format: uuid
+            reaction:
+              $ref: "#/components/schemas/MeetingReactionType"
+          required:
+            - meetingId
+            - userId
+            - reaction
 
     # Websocket Events
     WebsocketConnected:

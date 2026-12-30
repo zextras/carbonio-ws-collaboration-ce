@@ -15,6 +15,7 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.zextras.carbonio.async.model.DomainEvent;
 import com.zextras.carbonio.async.model.EventType;
+import com.zextras.carbonio.async.model.MeetingReactionType;
 import com.zextras.carbonio.async.model.WebsocketConnected;
 import com.zextras.carbonio.chats.core.cache.CacheVideoServerSession;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
@@ -105,6 +106,7 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
         case "ping", "PING", "Ping" -> sendPong(session);
         case "IceRestart" -> onIceRestart(session, node);
         case "UplinkStatusUpdate" -> onUplinkStatusUpdate(session, node);
+        case "MeetingReaction" -> onMeetingReaction(session, node);
         default ->
             ChatsLogger.warn(
                 String.format("Unknown event type '%s' when parsing websocket message", type));
@@ -149,6 +151,23 @@ public class EventsWebSocketManagerImpl implements EventsWebSocketManager {
           parseTier(node, "maxHardwareTier"));
     } catch (Exception e) {
       ChatsLogger.debug("Dropped malformed UplinkStatusUpdate message: " + e.getMessage(), e);
+    }
+  }
+
+  private void onMeetingReaction(Session session, ObjectNode node) {
+    try {
+      JsonNode meetingIdNode = node.get("meetingId");
+      JsonNode reactionNode = node.get("reaction");
+      if (meetingIdNode == null
+          || !meetingIdNode.isTextual()
+          || reactionNode == null
+          || !reactionNode.isTextual()) return;
+
+      String meetingId = UUID.fromString(meetingIdNode.asText()).toString();
+      MeetingReactionType reaction = MeetingReactionType.valueOf(reactionNode.asText());
+      participantService.relayMeetingReaction(meetingId, reaction, userIdOf(session));
+    } catch (Exception e) {
+      ChatsLogger.debug("Dropped malformed MeetingReaction message: " + e.getMessage(), e);
     }
   }
 

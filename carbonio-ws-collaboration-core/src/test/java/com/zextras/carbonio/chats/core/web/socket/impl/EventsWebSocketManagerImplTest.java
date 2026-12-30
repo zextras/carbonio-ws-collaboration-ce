@@ -9,11 +9,13 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zextras.carbonio.async.model.MeetingReactionType;
 import com.zextras.carbonio.chats.core.annotations.UnitTest;
 import com.zextras.carbonio.chats.core.cache.CacheVideoServerSession;
 import com.zextras.carbonio.chats.core.infrastructure.videoserver.VideoServerMonitor;
@@ -30,6 +32,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InOrder;
 
 @UnitTest
@@ -400,6 +404,148 @@ class EventsWebSocketManagerImplTest {
             .toString();
 
     manager.onMessage(session, json);
+
+    verifyNoInteractions(participantService);
+  }
+
+  @ParameterizedTest
+  @EnumSource(MeetingReactionType.class)
+  @DisplayName("MeetingReaction: valid frame relays the enum and the session user")
+  void meetingReaction_valid_relayed(MeetingReactionType reaction) {
+    String json =
+        objectMapper
+            .createObjectNode()
+            .put("type", "MeetingReaction")
+            .put("meetingId", MEETING_ID.toString())
+            .put("reaction", reaction.name())
+            .toString();
+
+    manager.onMessage(session, json);
+
+    verify(participantService)
+        .relayMeetingReaction(
+            eq(MEETING_ID.toString()), eq(reaction), eq(SENDER_USER_ID.toString()));
+  }
+
+  @Test
+  @DisplayName("MeetingReaction: sender in the payload is ignored, the session user is used")
+  void meetingReaction_payloadUserIgnored() {
+    String json =
+        objectMapper
+            .createObjectNode()
+            .put("type", "MeetingReaction")
+            .put("meetingId", MEETING_ID.toString())
+            .put("reaction", "HEART")
+            .put("userId", UUID.randomUUID().toString())
+            .toString();
+
+    manager.onMessage(session, json);
+
+    verify(participantService)
+        .relayMeetingReaction(
+            eq(MEETING_ID.toString()),
+            eq(MeetingReactionType.HEART),
+            eq(SENDER_USER_ID.toString()));
+  }
+
+  @Test
+  @DisplayName("MeetingReaction: unknown reaction is dropped")
+  void meetingReaction_unknownReaction_dropped() {
+    String json =
+        objectMapper
+            .createObjectNode()
+            .put("type", "MeetingReaction")
+            .put("meetingId", MEETING_ID.toString())
+            .put("reaction", "\uD83D\uDC4D")
+            .toString();
+
+    manager.onMessage(session, json);
+
+    verifyNoInteractions(participantService);
+  }
+
+  @Test
+  @DisplayName("MeetingReaction: lowercase reaction is dropped")
+  void meetingReaction_wrongCase_dropped() {
+    String json =
+        objectMapper
+            .createObjectNode()
+            .put("type", "MeetingReaction")
+            .put("meetingId", MEETING_ID.toString())
+            .put("reaction", "heart")
+            .toString();
+
+    manager.onMessage(session, json);
+
+    verifyNoInteractions(participantService);
+  }
+
+  @Test
+  @DisplayName("MeetingReaction: missing reaction is dropped")
+  void meetingReaction_missingReaction_dropped() {
+    String json =
+        objectMapper
+            .createObjectNode()
+            .put("type", "MeetingReaction")
+            .put("meetingId", MEETING_ID.toString())
+            .toString();
+
+    manager.onMessage(session, json);
+
+    verifyNoInteractions(participantService);
+  }
+
+  @Test
+  @DisplayName("MeetingReaction: non-textual reaction is dropped")
+  void meetingReaction_nonTextualReaction_dropped() {
+    String json =
+        objectMapper
+            .createObjectNode()
+            .put("type", "MeetingReaction")
+            .put("meetingId", MEETING_ID.toString())
+            .put("reaction", 1)
+            .toString();
+
+    manager.onMessage(session, json);
+
+    verifyNoInteractions(participantService);
+  }
+
+  @Test
+  @DisplayName("MeetingReaction: missing meetingId is dropped")
+  void meetingReaction_missingMeetingId_dropped() {
+    String json =
+        objectMapper
+            .createObjectNode()
+            .put("type", "MeetingReaction")
+            .put("reaction", "HEART")
+            .toString();
+
+    manager.onMessage(session, json);
+
+    verifyNoInteractions(participantService);
+  }
+
+  @Test
+  @DisplayName("MeetingReaction: meetingId that is not a UUID is dropped")
+  void meetingReaction_invalidMeetingId_dropped() {
+    String json =
+        objectMapper
+            .createObjectNode()
+            .put("type", "MeetingReaction")
+            .put("meetingId", "not-a-uuid")
+            .put("reaction", "HEART")
+            .toString();
+
+    manager.onMessage(session, json);
+
+    verifyNoInteractions(participantService);
+  }
+
+  @Test
+  @DisplayName("MeetingReaction: malformed JSON does not escape and reaches no service")
+  void meetingReaction_malformedJson_dropped() {
+    manager.onMessage(session, "{\"type\":\"MeetingReaction\",\"meetingId\":");
 
     verifyNoInteractions(participantService);
   }
