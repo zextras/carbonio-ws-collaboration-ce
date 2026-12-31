@@ -211,6 +211,7 @@ source of truth for both the `DomainEvent` and `WsEvent` hierarchies. Do not rel
 | `MeetingAudioStreamChanged` | A participant's audio is muted/unmuted (by self or moderator) | All meeting participants |
 | `MeetingAudioAnswered` | WebRTC answer for the audio PeerConnection is ready | The requesting participant only |
 | `MeetingMediaStreamChanged` | A participant's video or screen stream toggles on or off | All meeting participants |
+| `MeetingVideoWatchedChanged` | The video server reports that nobody (`watched` false) or somebody again (`watched` true) is subscribed to a participant's camera | That participant only |
 | `MeetingSdpOffered` | Video server sends a new SDP offer for renegotiation | The relevant participant |
 | `MeetingSdpAnswered` | WebRTC answer for a media PeerConnection is ready | The requesting participant only |
 | `MeetingParticipantTalking` | Video server detects a change in talking activity | All meeting participants |

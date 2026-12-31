@@ -58,6 +58,7 @@ components:
         - MeetingParticipantHandRaisedList
         - MeetingDeclined
         - MeetingParticipantUplinkStatusChanged
+        - MeetingVideoWatchedChanged
         # Websocket connection Events
         - WebsocketConnected
         - MessageBrokerDisconnected
@@ -117,6 +118,7 @@ components:
           meetingParticipantHandRaisedList: "#/components/schemas/MeetingParticipantHandRaisedList"
           meetingDeclined: "#/components/schemas/MeetingDeclined"
           meetingParticipantUplinkStatusChanged: "#/components/schemas/MeetingParticipantUplinkStatusChanged"
+          meetingVideoWatchedChanged: "#/components/schemas/MeetingVideoWatchedChanged"
           websocketConnected: "#/components/schemas/WebsocketConnected"
           messageBrokerDisconnected: "#/components/schemas/MessageBrokerDisconnected"
           messageBrokerRestored: "#/components/schemas/MessageBrokerRestored"
@@ -859,6 +861,30 @@ components:
           required:
             - meetingId
             - userId
+
+    MeetingVideoWatchedChanged:
+      allOf:
+        - $ref: "#/components/schemas/DomainEvent"
+        - type: object
+          properties:
+            meetingId:
+              type: string
+              format: uuid
+            userId:
+              type: string
+              format: uuid
+            watched:
+              type: boolean
+              description: false when no participant watches the publisher's camera any more, true when someone does again
+            changedAt:
+              type: integer
+              format: int64
+              description: video server timestamp (epoch microseconds) of the transition; the highest value wins, as events can arrive out of order
+          required:
+            - meetingId
+            - userId
+            - watched
+            - changedAt
 
     # Websocket Events
 
