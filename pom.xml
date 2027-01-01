@@ -76,7 +76,7 @@ SPDX-License-Identifier: AGPL-3.0-only
         <!-- Guice -->
         <com.google.inject.version>7.0.0</com.google.inject.version>
         <!-- Rest easy -->
-        <org.jboss.resteasy.version>7.0.6.Final</org.jboss.resteasy.version>
+        <org.jboss.resteasy.version>7.0.7.Final</org.jboss.resteasy.version>
         <resteasy.guice>1.0.0.Beta1</resteasy.guice>
         <jakarta.ws.rs.version>4.0.0</jakarta.ws.rs.version>
         <!-- Ebean -->
@@ -87,9 +87,9 @@ SPDX-License-Identifier: AGPL-3.0-only
         <org.postgresql.version>42.7.11</org.postgresql.version>
         <!-- Logging -->
         <org.slf4j-api.version>2.0.20</org.slf4j-api.version>
-        <logback-classic.version>1.6.8</logback-classic.version>
+        <logback-classic.version>1.6.10</logback-classic.version>
         <!-- Jackson -->
-        <com.fasterxml.jackson.version>2.23.0</com.fasterxml.jackson.version>
+        <com.fasterxml.jackson.version>2.23.1</com.fasterxml.jackson.version>
         <com.fasterxml.jackson.annotations.version>2.23</com.fasterxml.jackson.annotations.version>
         <org.openapitools.jackson-databind-nullable.version>0.2.13</org.openapitools.jackson-databind-nullable.version>
         <!-- Utilities -->
@@ -133,7 +133,7 @@ SPDX-License-Identifier: AGPL-3.0-only
         <maven-failsafe-plugin.version>3.6.1</maven-failsafe-plugin.version>
         <ebean-maven-plugin.version>15.12.0</ebean-maven-plugin.version>
         <versions-maven-plugin.version>2.26.0</versions-maven-plugin.version>
-        <flatten-maven-plugin.version>1.10.1</flatten-maven-plugin.version>
+        <flatten-maven-plugin.version>1.10.2</flatten-maven-plugin.version>
     </properties>
 
     <dependencyManagement>
