@@ -1,3 +1,5 @@
+## [2.1.1](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v2.1.0...v2.1.1) (2027-01-01)
+
 ## [2.1.0](https://github.com/zextras/carbonio-ws-collaboration-ce/compare/v2.0.2...v2.1.0) (2026-12-29)
 
 ### Features
