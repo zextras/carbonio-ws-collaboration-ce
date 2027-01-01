@@ -126,7 +126,7 @@ List of third-party dependencies grouped by their license type.
     BSD-2-Clause:
 
         * HdrHistogram (org.hdrhistogram:HdrHistogram:2.2.2 - http://hdrhistogram.github.io/HdrHistogram/)
-        * PostgreSQL JDBC Driver (org.postgresql:postgresql:42.7.11 - https://jdbc.postgresql.org)
+        * PostgreSQL JDBC Driver (org.postgresql:postgresql:42.7.12 - https://jdbc.postgresql.org)
 
     BSD-3-Clause:
 
