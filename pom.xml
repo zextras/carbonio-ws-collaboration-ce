@@ -105,7 +105,7 @@ SPDX-License-Identifier: AGPL-3.0-only
         <!-- Consul -->
         <com.orbitz.consul.consul-client.version>1.5.3</com.orbitz.consul.consul-client.version>
         <!-- Rabbit MQ -->
-        <com.rabbitmq.amqp-client.version>5.32.0</com.rabbitmq.amqp-client.version>
+        <com.rabbitmq.amqp-client.version>5.37.0</com.rabbitmq.amqp-client.version>
         <!-- Metrics -->
         <io.micrometer.version>1.18.1</io.micrometer.version>
         <!-- Web Socket -->
