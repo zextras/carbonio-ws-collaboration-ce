@@ -21,6 +21,7 @@ import com.zextras.carbonio.async.model.MeetingParticipantSubscribed;
 import com.zextras.carbonio.async.model.MeetingParticipantTalking;
 import com.zextras.carbonio.async.model.MeetingSdpAnswered;
 import com.zextras.carbonio.async.model.MeetingSdpOffered;
+import com.zextras.carbonio.async.model.MeetingVideoWatchedChanged;
 import com.zextras.carbonio.async.model.SubscribedStream;
 import com.zextras.carbonio.chats.core.data.entity.VideoServerSession;
 import com.zextras.carbonio.chats.core.exception.EventDispatcherException;
@@ -59,6 +60,8 @@ public class VideoServerEventListener {
   private static final String SUBSCRIBING = "subscribing";
   private static final String UPDATED = "updated";
   private static final String PUBLISHED = "published";
+  private static final String WATCHED = "watched";
+  private static final String UNWATCHED = "unwatched";
   private static final String STARTED = "started";
   private static final String SHUTDOWN = "shutdown";
 
@@ -303,6 +306,7 @@ public class VideoServerEventListener {
     switch (data.getEvent()) {
       case SUBSCRIBING, UPDATED -> handleUpdatedEvent(event);
       case PUBLISHED -> handlePublishedEvent(event);
+      case WATCHED, UNWATCHED -> handleWatchedEvent(event);
       default -> {
         /* just ignore other events */
       }
@@ -355,6 +359,22 @@ public class VideoServerEventListener {
             .mediaType(mediaType)
             .active(PUBLISHED.equals(event.getEventInfo().getEventData().getEvent()))
             .type(EventType.MEETING_MEDIA_STREAM_CHANGED));
+  }
+
+  private void handleWatchedEvent(VideoServerEvent event) {
+    UserFeed userFeed = UserFeed.fromString(event.getOpaqueId());
+    if (!MediaTrackType.VIDEO_OUT.equals(userFeed.getMediaTrackType())
+        || event.getTimestamp() == null) return;
+
+    UUID userId = UUID.fromString(userFeed.getUserId());
+    eventDispatcher.sendToUserExchange(
+        userId.toString(),
+        MeetingVideoWatchedChanged.create()
+            .meetingId(UUID.fromString(userFeed.getMeetingId()))
+            .userId(userId)
+            .watched(WATCHED.equals(event.getEventInfo().getEventData().getEvent()))
+            .changedAt(event.getTimestamp())
+            .type(EventType.MEETING_VIDEO_WATCHED_CHANGED));
   }
 
   private @NotNull List<String> getMeetingVideoServerSessions(String meetingId) {

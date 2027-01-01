@@ -51,6 +51,9 @@ what breaks for a 1.6.x client. It is the change log of 2.0.0 until the first re
 
 ### Changes against earlier 2.0.0 development builds
 
+- New event `MeetingVideoWatchedChanged` (`meetingId`, `userId`, `watched`, `changedAt`: video server epoch microseconds, the highest wins), sent only to the publisher when the
+  video server reports that no participant (or again at least one) is subscribed to their camera. Clients that
+  do not know it ignore it.
 - `GET /rooms/{roomId}/messages` is removed: use `GET /rooms/{roomId}/timeline`.
 - Every stored time is a database time (UTC instant, microsecond precision); system lines of one action have
   strictly increasing times instead of 1 ms offsets, and `GET /rooms/{roomId}/timeline` with `beforeId`,
