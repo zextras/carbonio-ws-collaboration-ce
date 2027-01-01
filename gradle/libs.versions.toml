@@ -46,7 +46,7 @@ archunit = "1.5.1"
 testcontainersCore = "2.0.5"
 testcontainersJunit = "1.21.4"
 testcontainersPg = "1.21.4"
-mockserver = "5.15.0"
+mockserver = "9.4.1"
 openapiGenerator = "7.28.0"
 shadow = "9.6.1"
 
