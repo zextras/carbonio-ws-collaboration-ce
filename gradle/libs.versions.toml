@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 [versions]
-userManagementRest = "1.4.12"
+userManagementRest = "1.5.1"
 storages = "0.0.16"
 previewRest = "2.0.2-1"
 vavr = "0.11.0"
